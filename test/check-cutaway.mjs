@@ -1,6 +1,7 @@
 // The cutaway's geometry and layering (src/core/cutaway.js). The layer
 // checks use Bedmap3 values read along a line across the Amery Ice Shelf at
 // its 2 km level (surface, thickness, bed, mask; -9999 is nodata).
+import proj4 from "proj4";
 import * as C from "../src/core/cutaway.js";
 
 let fails = 0;
@@ -93,6 +94,17 @@ const nd = (v) => (v === -9999 ? NaN : v);
   ok(g.ice === 0 && g.top === 1240 && g.wasIce && g.water === null, `bare ${JSON.stringify(g)}`);
   ok(C.bare(C.layer(NaN, NaN, -588, NaN)).kind === "sea", "the sea stays the sea");
   ok(C.SITES.every((x) => x.ll[1] < -60) && C.PRESETS.find((x) => x.key === "dcn").site === "dcn", "sites");
+  const m = (ll) => proj4("EPSG:4326", "+proj=stere +lat_0=-90 +lat_ts=-71 +lon_0=0 +datum=WGS84", ll);
+  const site = (key) => m(C.SITES.find((x) => x.key === key).ll);
+  // the drilling diaries put Little Dome C 40 km from Dome C North
+  const n = site("dcn"), l = site("ldc"), km = Math.hypot(n[0] - l[0], n[1] - l[1]) / 1000;
+  near(km, 40, 5, "Dome C North to Little Dome C, km");
+  // the Dome C North line passes through both that site and Dome C
+  const line = C.PRESETS.find((x) => x.key === "dcn");
+  for (const key of ["dcn", "domec"]) {
+    const o = C.offLine(m(line.a), m(line.b), site(key));
+    ok(o.d < 1000, `the line misses ${key} by ${Math.round(o.d)} m`);
+  }
 }
 
 // the guide for placing B through a site
