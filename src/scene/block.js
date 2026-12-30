@@ -7,14 +7,14 @@
 // site. Each sample's l is a layering (cutaway.layer: bed, top, base, ice,
 // kind). Painting the section needs a 2D canvas, so this runs in a browser.
 //
-//   drawBlock(group, cut, { ve, ice: "solid" | "glass" | "off", tint, chart });
+//   drawBlock(group, cut, { ve, ice: "solid" | "glass" | "off", tint, chart, radar });
 //   paintBands(ctx2d, rows, floor, top, X, Y);   // the section, in a chart
 
 import * as THREE from "three";
 import * as C from "../core/cutaway.js";
 
 export const INK = { rock: "#7a6552", water: "#1d5f9e", ice: "#e3f0fb", sky: "#05070d", bed: "#3a2c20", surface: "#ffffff", base: "#9cc8ec",
-  rema: "#ffb347", gebco: "#7fe0ff", unc: "rgba(255,211,77,0.22)", ground: "#ff7ab8", grid: "rgba(160,200,255,0.16)", text: "#c4cedb" };
+  rema: "#ffb347", gebco: "#7fe0ff", unc: "rgba(255,211,77,0.22)", ground: "#ff7ab8", pick: "#d81b8c", grid: "rgba(160,200,255,0.16)", text: "#c4cedb" };
 
 // The section's rock, water and ice as filled bands between the floor and
 // the top, and a fine line at the base of floating ice. rows: [{ s, l }];
@@ -102,8 +102,11 @@ const GLASS = 0.35;
 // painted with the section along them, and the drill site as a red rod. tint
 // colours bared bed by height; chart is a picture laid over the ice and the
 // sea floor, { canvas, uv(s, t) }, and not over bared bed, which it does not
-// show.
-export function drawBlock(group, cut, { ve, ice = "solid", tint = false, chart = null } = {}) {
+// show. radar is a radargram hung along its flight track, { canvas, runs,
+// along, top, bottom }: runs from cutaway.trackRuns, top and bottom the
+// picture's heights in metres, along true where it follows the line, and
+// then it stands in for the ice painted on the cut.
+export function drawBlock(group, cut, { ve, ice = "solid", tint = false, chart = null, radar = null } = {}) {
   clearBlock(group);
   if (!cut) return;
   const posOf = placeIn(cut, ve);
@@ -142,7 +145,7 @@ export function drawBlock(group, cut, { ve, ice = "solid", tint = false, chart =
   // as see-through as the ice's surfaces, so the block shows through its
   // walls.
   const glass = ice === "glass";
-  const face = (side, s0, t0, s1, t1) => {
+  const face = (side, s0, t0, s1, t1, iced = true) => {
     const len = Math.hypot(s1 - s0, t1 - t0) || 1;
     const rr = side.map((r) => ({ s: Math.hypot(r.s0 - s0, r.t0 - t0), l: r.l }));
     const paint = (bands) => {
@@ -165,11 +168,11 @@ export function drawBlock(group, cut, { ve, ice = "solid", tint = false, chart =
     geo.setAttribute("uv", new THREE.BufferAttribute(Float32Array.from(uv), 2));
     geo.setIndex(idx);
     if (!glass) {
-      group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: paint(["rock", "water", "ice"]), transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })));
+      group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: paint(iced ? ["rock", "water", "ice"] : ["rock", "water"]), transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })));
       return;
     }
     group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: paint(["rock"]), transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })));
-    group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: paint(["water", "ice"]), transparent: true, opacity: GLASS, alphaTest: 0.01, depthWrite: false, side: THREE.DoubleSide })));
+    group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: paint(iced ? ["water", "ice"] : ["water"]), transparent: true, opacity: GLASS, alphaTest: 0.01, depthWrite: false, side: THREE.DoubleSide })));
   };
 
   // the chart has its own relief shading, so it is only lightly lit here
@@ -190,11 +193,28 @@ export function drawBlock(group, cut, { ve, ice = "solid", tint = false, chart =
   }
   // the cut along the line from the section itself, the others from the grid
   const edge = (pick) => grid.filter(pick).map((g) => ({ s0: g.s, t0: g.t, l: g.l }));
-  face(rows.map((r) => ({ s0: r.s, t0: 0, l: r.l })), 0, 0, f.L, 0);
+  face(rows.map((r) => ({ s0: r.s, t0: 0, l: r.l })), 0, 0, f.L, 0, !(radar && radar.along));
   face(edge((g, k) => Math.floor(k / (nu + 1)) === nv), 0, blk.t1, f.L, blk.t1);
   if (blk.t0 !== 0) face(edge((g, k) => Math.floor(k / (nu + 1)) === 0), 0, blk.t0, f.L, blk.t0);
   face(edge((g, k) => k % (nu + 1) === 0), 0, blk.t0, 0, blk.t1);
   face(edge((g, k) => k % (nu + 1) === nu), f.L, blk.t0, f.L, blk.t1);
+
+  // the radargram, a strip following the track, cut to the block's heights
+  if (radar && radar.runs.length) {
+    const hi = Math.min(top, radar.top), lo = Math.max(floor, radar.bottom), v = (h) => (h - radar.bottom) / (radar.top - radar.bottom);
+    const pos = [], uv = [], idx = [];
+    for (const run of radar.runs) run.forEach((p, q) => {
+      const k = pos.length / 3;
+      pos.push(...posOf(p.s, p.t, lo), ...posOf(p.s, p.t, hi)); uv.push(p.u, v(lo), p.u, v(hi));
+      if (q) idx.push(k - 2, k, k + 1, k - 2, k + 1, k - 1);
+    });
+    const geo = new THREE.BufferGeometry(), map = new THREE.CanvasTexture(radar.canvas);
+    map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+    geo.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(pos), 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(Float32Array.from(uv), 2));
+    geo.setIndex(idx);
+    group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map, alphaTest: 0.5, side: THREE.DoubleSide })));
+  }
 
   // the drill: a red rod from the bed up through the surface
   const st = cut.site;

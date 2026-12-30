@@ -1,6 +1,7 @@
 // The cutaway's geometry and layering (src/core/cutaway.js). The layer
 // checks use Bedmap3 values read along a line across the Amery Ice Shelf at
 // its 2 km level (surface, thickness, bed, mask; -9999 is nodata).
+import { readFileSync } from "node:fs";
 import proj4 from "proj4";
 import * as C from "../src/core/cutaway.js";
 
@@ -106,6 +107,12 @@ const nd = (v) => (v === -9999 ? NaN : v);
     const o = C.offLine(m(line.a), m(line.b), site(key));
     ok(o.d < 1000, `the line misses ${key} by ${Math.round(o.d)} m`);
   }
+  // the default line runs from Casey through Dome C North
+  const casey = C.PRESETS.find((x) => x.key === "casey");
+  for (const p of [m(C.STATIONS.find((x) => x.key === "casey").ll), site("dcn")]) {
+    const o = C.offLine(m(casey.a), m(casey.b), p);
+    ok(o.d < 1000 && o.u > 0 && o.u < 1, `the Casey line misses a point by ${Math.round(o.d)} m`);
+  }
 }
 
 // the IBCSO chart's grid is EPSG:3031 scaled, and a picture's corners
@@ -128,6 +135,30 @@ const nd = (v) => (v === -9999 ? NaN : v);
   ok(e[0] === 5 && e[1] === 10, `the guide's end ${e}`);
   const q = C.guideEnd([-5, 5], [-5, 0], 10);
   ok(q[0] === -5 && q[1] === -10, `straight down ${q}`);
+}
+
+// a flight track in the block, cut at its sides
+{
+  const f = C.lineFrame([0, 0], [100, 0]), blk = C.blockOf(f, 10, 0);
+  const r = C.trackRuns(f, blk, [-50, 50, 50, 150], [0, 0, 20, 20], [0, 0.4, 0.5, 1]);
+  ok(r.length === 1 && r[0].length === 3, `one run of three points ${JSON.stringify(r)}`);
+  near(r[0][0].s, 0, 1e-9, "enters at the line's start"); near(r[0][0].u, 0.2, 1e-9, "half way through the first leg");
+  near(r[0][2].t, 10, 1e-9, "leaves at the block's side"); near(r[0][2].u, 0.45, 1e-9, "and half way through the second");
+  ok(C.trackRuns(f, blk, [0, 100], [50, 50], [0, 1]).length === 0, "a track beside the block");
+  ok(C.trackRuns(f, blk, [10, 10, 20, 20], [0, 30, 30, 0], [0, 0.4, 0.5, 1]).length === 2, "out and in again is two runs");
+  ok(C.runAlong(r, 100) === null, "half the line is not along it");
+  ok(C.runAlong(C.trackRuns(f, blk, [110, -10], [2, -2], [0, 1]), 100, 5) !== null, "along it, flown the other way");
+  near(C.alongAt([0, 0.5, 1], [0, 10, 30], 0.75), 20, 1e-9, "between knots");
+  ok(Number.isNaN(C.alongAt([0, 0.5, 1], [0, null, 30], 0.75)) && Number.isNaN(C.alongAt([0, 1], [0, 1], 2)), "no value beside a gap or past the end");
+}
+// the W54 preset lies along the flight it names
+{
+  const p = C.PRESETS.find((q) => q.key === "w54"), m = JSON.parse(readFileSync(new URL("../data/radar/wise-isodyn-w54.json", import.meta.url)));
+  const xy = (ll) => proj4("EPSG:4326", "+proj=stere +lat_0=-90 +lat_ts=-71 +lon_0=0 +datum=WGS84 +units=m", ll);
+  const f = C.lineFrame(xy(p.a), xy(p.b)), run = C.runAlong(C.trackRuns(f, C.blockOf(f, p.w * 1000, p.side), m.x, m.y, m.u), f.L, 400, 0.99);
+  ok(run !== null, "W54 within 400 m of its preset, end to end");
+  ok(m.u.length === m.x.length && m.u.length === m.y.length && m.u.length === m.bed.length && m.top > m.bottom, "track and picks line up");
+  ok(C.RADAR.every((r) => C.PRESETS.some((q) => q.radar === r.key)), "every radargram has a line");
 }
 
 // the exaggeration slider: automatic, true scale, x 500, and back
