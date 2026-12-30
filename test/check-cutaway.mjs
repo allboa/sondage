@@ -93,6 +93,7 @@ const nd = (v) => (v === -9999 ? NaN : v);
   ok(g.ice === 0 && g.top === 1240 && g.wasIce && g.water === null, `bare ${JSON.stringify(g)}`);
   ok(C.bare(C.layer(NaN, NaN, -588, NaN)).kind === "sea", "the sea stays the sea");
   ok(C.SITES.every((x) => x.ll[1] < -60) && C.PRESETS.find((x) => x.key === "dcn").site === "dcn", "sites");
+  ok(C.STATIONS.every((x) => x.ll[1] < -60) && C.PRESETS[0].key === "casey" && C.PRESETS[0].site === "dcn", "stations and the default line");
 }
 
 // the guide for placing B through a site

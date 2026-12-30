@@ -44,6 +44,7 @@ export const SOURCES = {
 // line may also bring its own block width (km), side (1 left, -1 right, 0
 // both, with the ice taken off the right) and shape (flat or earth).
 export const PRESETS = [
+  { key: "casey", label: "Casey to Dome C North", a: [110.33, -66.03], b: [123.62, -75.81], w: 200, site: "dcn" },
   { key: "amery", label: "Amery Ice Shelf to the Lambert Glacier", a: [73, -67.5], b: [68.5, -73.5] },
   { key: "totten", label: "Totten Glacier", a: [115.6, -65.9], b: [117.2, -68.6] },
   { key: "thwaites", label: "Thwaites Glacier", a: [-105.6, -74.0], b: [-108.6, -76.6] },
@@ -62,6 +63,13 @@ export const SITES = [
   { key: "domec", label: "Dome C (EPICA, Concordia)", ll: [123.35, -75.1] },
   { key: "domea", label: "Dome A (Kunlun)", ll: [77.37, -80.37] },
   { key: "dss", label: "Law Dome (DSS)", ll: [112.8, -66.77] }
+];
+
+// Stations: a white post on the surface and a label, on the map, the
+// section and the block, wherever one lies in the view.
+// Casey: AADC gazetteer, 66 16 57 S, 110 31 36 E.
+export const STATIONS = [
+  { key: "casey", label: "Casey", ll: [110.5267, -66.2825] }
 ];
 
 // A point's place in the line's frame: s metres along from a, t metres off
