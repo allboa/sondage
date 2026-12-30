@@ -37,28 +37,40 @@ export const SOURCES = {
     url: "https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/ausantarctic/gebco/GEBCO_2026.tif",
     nodata: -32767,
     credit: "GEBCO Compilation Group (2026) GEBCO 2026 Grid, on source.coop"
+  },
+  // the printed chart, a picture: polar stereographic true at 65S (EPSG:9354),
+  // so its metres are EPSG:3031's over scale, everywhere and both ways
+  chart: {
+    label: "IBCSO v2 chart",
+    url: "https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/ausantarctic/ibcso/v2/chart/ibcso-v2-rev1-chart.tif",
+    scale: 1.0205490093055303,
+    credit: "IBCSO v2 chart: Dorschel et al. (2022), AWI, CC BY 4.0, a cloud-optimised copy on source.coop"
   }
 };
 
 // Lines worth a look, as two longitude, latitude ends, sea end first; a
 // line may also bring its own block width (km), side (1 left, -1 right, 0
-// both, with the ice taken off the right) and shape (flat or earth).
+// both, with the ice taken off the right), shape (flat or earth) and tint
+// (true to colour the bared bed by its height).
 export const PRESETS = [
   { key: "casey", label: "Casey to Dome C North", a: [110.33, -66.03], b: [123.62, -75.81], w: 200, site: "dcn" },
   { key: "amery", label: "Amery Ice Shelf to the Lambert Glacier", a: [73, -67.5], b: [68.5, -73.5] },
   { key: "totten", label: "Totten Glacier", a: [115.6, -65.9], b: [117.2, -68.6] },
+  { key: "wilkes", label: "Wilkes Subglacial Basin, side to side", a: [160, -76], b: [125, -73.5], w: 1200, side: 0, curve: "earth", tint: true },
+  { key: "cook", label: "Wilkes Subglacial Basin, up from Cook", a: [152.5, -68], b: [138, -79], w: 1000, side: 0, curve: "earth", tint: true },
   { key: "thwaites", label: "Thwaites Glacier", a: [-105.6, -74.0], b: [-108.6, -76.6] },
   { key: "ross", label: "Ross Ice Shelf to the Siple Coast", a: [178, -77.6], b: [-150, -83.6] },
   { key: "pig", label: "Pine Island Glacier", a: [-101.8, -74.6], b: [-97.5, -75.6] },
   { key: "dome", label: "Prydz Bay to Dome A", a: [76, -68.6], b: [77.4, -80.4] },
-  { key: "dcn", label: "Through Dome C North towards Dome C", a: [117.29, -76.64], b: [126.86, -73.94], w: 200, site: "dcn" },
+  { key: "dcn", label: "Through Dome C and Dome C North", a: [117.72, -76.1], b: [128.7, -73.85], w: 200, site: "dcn" },
   { key: "continent", label: "Across the continent, ice off one side", a: [-174, -54], b: [53, -56], w: 2800, side: 0, curve: "earth", site: "dcn" }
 ];
 
 // Places to drill: a vertical line from the bed to the surface, with the
 // ice there read at Bedmap3's full resolution.
 export const SITES = [
-  { key: "dcn", label: "Dome C North (million year ice core)", ll: [122.5206, -75.3413] },
+  // as published by the Australian Antarctic Division
+  { key: "dcn", label: "Dome C North (million year ice core)", ll: [123.6312, -75.0422] },
   { key: "ldc", label: "Little Dome C (Beyond EPICA), as drawn in capvis", ll: [122.59185, -75.28015] },
   { key: "domec", label: "Dome C (EPICA, Concordia)", ll: [123.35, -75.1] },
   { key: "domea", label: "Dome A (Kunlun)", ll: [77.37, -80.37] },
@@ -157,6 +169,12 @@ export function levelsOf(x0, y0, res, shapes) {
 export function plan(levels, box, px, max = 1600) {
   const k = chooseLevel(levels, px, box[2] - box[0], box[3] - box[1], max);
   return { k, level: levels[k], win: windowOf(levels[k], box, 3) };
+}
+
+// Where a point p sits in a picture read as a window of a level: 0 to 1
+// across from the left and up from the bottom.
+export function pictureUV(level, win, p) {
+  return [((p[0] - level.x0) / level.res - win[0]) / (win[2] - win[0]), 1 - ((level.y0 - p[1]) / level.res - win[1]) / (win[3] - win[1])];
 }
 
 // A read window as the sampler wants it.
