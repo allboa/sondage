@@ -52,7 +52,9 @@ export const SOURCES = {
 // picture, and a JSON beside it with the track, the picture's heights and
 // the bed picks. Paths are from the page.
 export const RADAR = ["W54", "W17", "W26", "W19"].map((id) => ({
-  key: id.toLowerCase(), label: `WISE-ISODYN flight ${id} (2005-06)`, url: `data/radar/wise-isodyn-${id.toLowerCase()}.json`
+  key: id.toLowerCase(), label: `WISE-ISODYN flight ${id} (2005-06)`, url: `data/radar/wise-isodyn-${id.toLowerCase()}.json`,
+  // the whole radargram as Zarr, for zooming into the section, where there is one
+  store: id === "W54" ? "data/radar/wise-isodyn.zarr/W54" : null
 }));
 export const RADAR_CREDIT = "Radargrams: WISE-ISODYN (2005-06), British Antarctic Survey, UK Polar Data Centre, Open Government Licence v3";
 // The radargrams a line asks for, or all of them where it names none.
