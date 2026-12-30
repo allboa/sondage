@@ -61,14 +61,15 @@ export const PRESETS = [
   { key: "ross", label: "Ross Ice Shelf to the Siple Coast", a: [178, -77.6], b: [-150, -83.6] },
   { key: "pig", label: "Pine Island Glacier", a: [-101.8, -74.6], b: [-97.5, -75.6] },
   { key: "dome", label: "Prydz Bay to Dome A", a: [76, -68.6], b: [77.4, -80.4] },
-  { key: "dcn", label: "Through Dome C North towards Dome C", a: [117.29, -76.64], b: [126.86, -73.94], w: 200, site: "dcn" },
+  { key: "dcn", label: "Through Dome C and Dome C North", a: [117.72, -76.1], b: [128.7, -73.85], w: 200, site: "dcn" },
   { key: "continent", label: "Across the continent, ice off one side", a: [-174, -54], b: [53, -56], w: 2800, side: 0, curve: "earth", site: "dcn" }
 ];
 
 // Places to drill: a vertical line from the bed to the surface, with the
 // ice there read at Bedmap3's full resolution.
 export const SITES = [
-  { key: "dcn", label: "Dome C North (million year ice core)", ll: [122.5206, -75.3413] },
+  // as published by the Australian Antarctic Division
+  { key: "dcn", label: "Dome C North (million year ice core)", ll: [123.6312, -75.0422] },
   { key: "ldc", label: "Little Dome C (Beyond EPICA), as drawn in capvis", ll: [122.59185, -75.28015] },
   { key: "domec", label: "Dome C (EPICA, Concordia)", ll: [123.35, -75.1] },
   { key: "domea", label: "Dome A (Kunlun)", ll: [77.37, -80.37] },
