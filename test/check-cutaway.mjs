@@ -1,6 +1,7 @@
 // The cutaway's geometry and layering (src/core/cutaway.js). The layer
 // checks use Bedmap3 values read along a line across the Amery Ice Shelf at
 // its 2 km level (surface, thickness, bed, mask; -9999 is nodata).
+import proj4 from "proj4";
 import * as C from "../src/core/cutaway.js";
 
 let fails = 0;
@@ -93,6 +94,17 @@ const nd = (v) => (v === -9999 ? NaN : v);
   ok(g.ice === 0 && g.top === 1240 && g.wasIce && g.water === null, `bare ${JSON.stringify(g)}`);
   ok(C.bare(C.layer(NaN, NaN, -588, NaN)).kind === "sea", "the sea stays the sea");
   ok(C.SITES.every((x) => x.ll[1] < -60) && C.PRESETS.find((x) => x.key === "dcn").site === "dcn", "sites");
+}
+
+// the IBCSO chart's grid is EPSG:3031 scaled, and a picture's corners
+{
+  const chart = (ll) => proj4("EPSG:4326", "+proj=stere +lat_0=-90 +lat_ts=-65 +lon_0=0 +datum=WGS84", ll), m = (ll) => proj4("EPSG:4326", "+proj=stere +lat_0=-90 +lat_ts=-71 +lon_0=0 +datum=WGS84", ll);
+  for (const ll of [[110.5, -66.3], [152.5, -68], [-60, -80]]) {
+    const p = chart(ll), q = m(ll);
+    ok(Math.hypot(p[0] * C.SOURCES.chart.scale - q[0], p[1] * C.SOURCES.chart.scale - q[1]) < 0.01, `chart to EPSG:3031 at ${ll}`);
+  }
+  const lv = { x0: 1000, y0: 5000, res: 10 }, win = [10, 20, 110, 70];
+  ok(C.pictureUV(lv, win, [1100, 4800]).join() === "0,1" && C.pictureUV(lv, win, [2100, 4300]).join() === "1,0", "a picture's corners");
 }
 
 // the guide for placing B through a site

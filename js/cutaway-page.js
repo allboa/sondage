@@ -4,7 +4,8 @@
 // base, the cavity under a floating shelf, the bed and the sea) and as a
 // block diagram cut along the line. Bedmap3 gives surface, thickness, bed,
 // the grounding mask and the bed's uncertainty; REMA's surface and GEBCO
-// 2026 are drawn beside it along the section. Every source is a COG read in
+// 2026 are drawn beside it along the section, and the IBCSO chart can be laid
+// over the block. Every source is a COG read in
 // place by its byte ranges at the pyramid level the line needs. The pure
 // parts (sources, geometry, levels, layering) are in src/core/cutaway.js.
 
@@ -23,13 +24,13 @@ const DEG = "\u00b0";
 const GEOTIFF_JS = "https://cdn.jsdelivr.net/npm/geotiff@3.0.5/dist-browser/geotiff.js";
 // ---------------------------------------------------------------- state
 
-// w, side, curve and site left empty take the preset's own (or the usual)
-const defaults = { at: "amery", a: "", b: "", w: 0, side: "", curve: "", site: "", guide: 1, ve: 0, ice: "solid", rema: 1, gebco: 1, unc: 1, cam: null };
+// w, side, curve, site and tint left empty take the preset's own (or the usual)
+const defaults = { at: "amery", a: "", b: "", w: 0, side: "", curve: "", site: "", guide: 1, ve: 0, ice: "solid", rema: 1, gebco: 1, unc: 1, tint: "", chart: 0, cam: null };
 const state = { ...defaults };
 const lonlat = (s) => { const v = String(s).split(",").map(Number); return v.length === 2 && v.every(isFinite) && v[1] < -50 && v[1] >= -90 ? s : undefined; };
 readParams(state, defaults, {
   at: oneOf(C.PRESETS.map((p) => p.key), "amery"), a: lonlat, b: lonlat, ice: oneOf(["solid", "glass", "off"], "solid"),
-  side: oneOf(["1", "-1", "0"], ""), curve: oneOf(["flat", "earth"], ""),
+  side: oneOf(["1", "-1", "0"], ""), curve: oneOf(["flat", "earth"], ""), tint: oneOf(["0", "1"], ""),
   site: (s) => (s === "none" || C.SITES.some((x) => x.key === s) || lonlat(s) ? s : undefined)
 });
 state.w = state.w ? Math.max(10, Math.min(3000, state.w)) : 0;
@@ -40,6 +41,7 @@ const preset = () => C.PRESETS.find((p) => p.key === state.at) || C.PRESETS[0];
 const widthKm = () => state.w || preset().w || 120;
 const sideOf = () => (state.side !== "" ? +state.side : preset().side ?? 1);
 const curved = () => (state.curve || preset().curve || "flat") === "earth";
+const tinted = () => (state.tint !== "" ? state.tint === "1" : !!preset().tint);
 // the drill site: a named site, a typed longitude,latitude, or the preset's
 function siteOf() {
   const k = state.site || preset().site || "none";
@@ -103,6 +105,30 @@ async function readBox(levels, box, px, nodata, max = 1600) {
   const g = C.windowGrid(p.level, p.win, data, nodata);
   g.level = p.k;
   return g;
+}
+
+// The IBCSO chart over the block, as a canvas and the way into it from the
+// line's frame, at most 2048 pixels across. Kept on the cut it was read for.
+async function readChart(cut) {
+  const { url, scale } = C.SOURCES.chart;
+  const L = (await openCog(url)).map((l) => ({ ...l, x0: l.x0 * scale, y0: l.y0 * scale, res: l.res * scale }));
+  const box = cut.blk.box, px = Math.max(box[2] - box[0], box[3] - box[1]) / 2048, p = C.plan(L, box, px, 2048);
+  if (!p.win) throw new Error("the chart does not reach this block");
+  const w = p.win[2] - p.win[0], h = p.win[3] - p.win[1], rgb = await p.level.img.readRGB({ window: p.win, interleave: true });
+  const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h;
+  const g = canvas.getContext("2d"), im = g.createImageData(w, h);
+  for (let i = 0, j = 0; i < w * h; i++, j += 3) { im.data[4 * i] = rgb[j]; im.data[4 * i + 1] = rgb[j + 1]; im.data[4 * i + 2] = rgb[j + 2]; im.data[4 * i + 3] = 255; }
+  g.putImageData(im, 0, 0);
+  cut.levels.chart = p.level.res;
+  cut.chart = { canvas, uv: (s, t) => C.pictureUV(p.level, p.win, C.at(cut.f, s, t)) };
+}
+async function wantChart() {
+  const cut = current;
+  if (!state.chart || !cut || cut.chart) return;
+  cut.chartErr = null;
+  setStatus("Reading the IBCSO chart...");
+  try { await readChart(cut); } catch (e) { cut.chartErr = e.message || String(e); }
+  if (cut === current) setStatus(cut.chartErr ? `The IBCSO chart did not load (${cut.chartErr})` : "");
 }
 
 // A drill site at Bedmap3's full resolution: every array in a small window
@@ -179,6 +205,7 @@ async function build() {
       current.levels.rema = L[w.level].res;
       for (const r of rows) { const v = C.sample(w, r.p[0], r.p[1]); r.rema = v === v ? v - GE.undulation(g, r.ll[0], r.ll[1]) : NaN; }
     })().catch((e) => { current.remaErr = e.message || String(e); }));
+    if (state.chart) extras.push(wantChart());
     if (state.gebco) extras.push((async () => {
       setStatus("Reading GEBCO 2026...");
       const L = await openCog(C.SOURCES.gebco.url);
@@ -195,7 +222,7 @@ async function build() {
     await Promise.all(extras);
     if (ticket !== building) return;
     current.cost = { req: ledger.req - req0, bytes: ledger.bytes - b0, ms: performance.now() - t0 };
-    setStatus("");
+    setStatus(current.chartErr ? `The IBCSO chart did not load (${current.chartErr})` : "");
     drawSection(); drawBlock(); drawMap(); renderReadout();
   } catch (e) {
     if (ticket === building) setStatus(`The read failed: ${e.message || e}`);
@@ -547,7 +574,7 @@ const ve = () => (state.ve > 0 ? state.ve : current ? C.autoExaggeration(current
 const posOf = (s, t, m) => C.place(s, t, m * ve(), { curve: current.curve, cs: current.f.L / 2, ct: (current.blk.t0 + current.blk.t1) / 2 });
 
 function drawBlock() {
-  drawCut(block, current, { ve: ve(), ice: state.ice });
+  drawCut(block, current, { ve: ve(), ice: state.ice, tint: tinted(), chart: state.chart && current ? current.chart : null });
   placePin();
 }
 
@@ -596,6 +623,7 @@ function renderReadout() {
   row("Bedmap3 read at", `${(current.res / 1000).toFixed(current.res < 1000 ? 1 : 0)} km (${current.N + 1} samples)`);
   if (state.rema) row("REMA read at", levels.rema ? `${levels.rema} m, minus EGM2008` : current.remaErr || "reading");
   if (state.gebco) row("GEBCO read at", levels.gebco ? `about ${(levels.gebco / 1000).toFixed(1)} km north to south` : current.gebcoErr || "reading");
+  if (state.chart) row("IBCSO chart at", levels.chart ? `${(levels.chart / 1000).toFixed(1)} km a pixel` : current.chartErr || "reading");
   if (cost) row("Cost", `${cost.req} requests, ${(cost.bytes / 2 ** 20).toFixed(1)} MB, ${(cost.ms / 1000).toFixed(1)} s`);
   $("vert").textContent = `x ${ve()}${state.ve ? "" : " (auto)"}`;
 }
@@ -614,11 +642,12 @@ function syncInputs() {
   $("ice").value = state.ice;
   $("guide").checked = !!state.guide;
   $("rema").checked = !!state.rema; $("gebco").checked = !!state.gebco; $("unc").checked = !!state.unc;
+  $("tint").checked = tinted(); $("chart").checked = !!state.chart;
 }
 
 for (const p of C.PRESETS) { const o = document.createElement("option"); o.value = p.key; o.textContent = p.label; $("preset").append(o); }
 $("preset").addEventListener("change", () => {
-  state.at = $("preset").value; state.a = state.b = ""; state.w = 0; state.side = state.curve = state.site = ""; state.cam = null;
+  state.at = $("preset").value; state.a = state.b = ""; state.w = 0; state.side = state.curve = state.site = state.tint = ""; state.cam = null;
   syncInputs(); writeHash(); build();
 });
 for (const x of C.SITES) { const o = document.createElement("option"); o.value = x.key; o.textContent = x.label; $("site").insertBefore(o, $("site").lastElementChild); }
@@ -650,6 +679,8 @@ let veTimer = 0;
 $("ve").addEventListener("change", () => { writeHash(); drawBlock(); renderReadout(); });
 $("ice").addEventListener("change", () => { state.ice = $("ice").value; writeHash(); drawBlock(); });
 for (const id of ["rema", "gebco", "unc"]) $(id).addEventListener("change", () => { state[id] = $(id).checked ? 1 : 0; writeHash(); if (id === "unc") drawSection(); else build(); });
+$("tint").addEventListener("change", () => { state.tint = $("tint").checked ? "1" : "0"; writeHash(); drawBlock(); });
+$("chart").addEventListener("change", async () => { state.chart = $("chart").checked ? 1 : 0; writeHash(); credits(); await wantChart(); drawBlock(); renderReadout(); });
 $("reset-view").addEventListener("click", () => { state.cam = null; setCamera(defaultCamera()); writeHash(); });
 $("csv").addEventListener("click", () => {
   if (!current) return;
@@ -675,7 +706,8 @@ function drawAll() {
 
 new ResizeObserver(() => drawSection()).observe($("section"));
 new ResizeObserver(() => drawMap()).observe($("cut-map"));
-$("credit").textContent = [C.SOURCES.bedmap.credit, C.SOURCES.rema.credit, C.SOURCES.gebco.credit].join(". ") + ".";
+function credits() { $("credit").textContent = ["bedmap", "rema", "gebco", ...(state.chart ? ["chart"] : [])].map((k) => C.SOURCES[k].credit).join(". ") + "."; }
+credits();
 syncInputs();
 resize();
 function frame() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(frame); }
