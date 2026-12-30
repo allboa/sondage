@@ -102,13 +102,14 @@ const GLASS = 0.35;
 // painted with the section along them, and the drill site as a red rod. tint
 // colours bared bed by height; chart is a picture laid over the ice and the
 // sea floor, { canvas, uv(s, t) }, and not over bared bed, which it does not
-// show. radar is a radargram hung along its flight track, { canvas, runs,
-// along, top, bottom }: runs from cutaway.trackRuns, top and bottom the
+// show. radar is one or more radargrams hung along their flight tracks, each
+// { canvas, runs, along, top, bottom }: runs from cutaway.trackRuns, top and bottom the
 // picture's heights in metres, along true where it follows the line, and
 // then it stands in for the ice painted on the cut.
 export function drawBlock(group, cut, { ve, ice = "solid", tint = false, chart = null, radar = null } = {}) {
   clearBlock(group);
   if (!cut) return;
+  const radars = [].concat(radar || []);
   const posOf = placeIn(cut, ve);
   const { grid, nu, nv, rows, f, blk, floor, top } = cut;
 
@@ -193,14 +194,15 @@ export function drawBlock(group, cut, { ve, ice = "solid", tint = false, chart =
   }
   // the cut along the line from the section itself, the others from the grid
   const edge = (pick) => grid.filter(pick).map((g) => ({ s0: g.s, t0: g.t, l: g.l }));
-  face(rows.map((r) => ({ s0: r.s, t0: 0, l: r.l })), 0, 0, f.L, 0, !(radar && radar.along));
+  face(rows.map((r) => ({ s0: r.s, t0: 0, l: r.l })), 0, 0, f.L, 0, !radars.some((r) => r.along));
   face(edge((g, k) => Math.floor(k / (nu + 1)) === nv), 0, blk.t1, f.L, blk.t1);
   if (blk.t0 !== 0) face(edge((g, k) => Math.floor(k / (nu + 1)) === 0), 0, blk.t0, f.L, blk.t0);
   face(edge((g, k) => k % (nu + 1) === 0), 0, blk.t0, 0, blk.t1);
   face(edge((g, k) => k % (nu + 1) === nu), f.L, blk.t0, f.L, blk.t1);
 
-  // the radargram, a strip following the track, cut to the block's heights
-  if (radar && radar.runs.length) {
+  // each radargram, a strip following its track, cut to the block's heights
+  for (const radar of radars) {
+    if (!radar.runs.length) continue;
     const hi = Math.min(top, radar.top), lo = Math.max(floor, radar.bottom), v = (h) => (h - radar.bottom) / (radar.top - radar.bottom);
     const pos = [], uv = [], idx = [];
     for (const run of radar.runs) run.forEach((p, q) => {

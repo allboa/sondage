@@ -132,38 +132,49 @@ async function wantChart() {
   if (cut === current) setStatus(cut.chartErr ? `The IBCSO chart did not load (${cut.chartErr})` : "");
 }
 
-// The radargram, read once, and hung in the cut it is wanted for.
-const radars = new Map();
-function loadRadar(r) {
-  if (!radars.has(r.key)) {
-    const p = (async () => {
-      const got = await fetch(r.url);
-      if (!got.ok) throw new Error(`${got.status} for ${r.url}`);
-      const meta = await got.json(), img = new Image();
-      img.src = new URL(meta.image, new URL(r.url, location.href)).href;
-      await img.decode();
-      const canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
-      canvas.getContext("2d").drawImage(img, 0, 0);
-      return { meta, canvas };
-    })();
-    p.catch(() => radars.delete(r.key));
-    radars.set(r.key, p);
+// The radargrams, each track and picture read once, and hung in the cut they
+// are wanted for; a picture is read only where its track crosses the block.
+const radarReads = new Map();
+function once(url, read) {
+  if (!radarReads.has(url)) {
+    const p = read(url);
+    p.catch(() => radarReads.delete(url));
+    radarReads.set(url, p);
   }
-  return radars.get(r.key);
+  return radarReads.get(url);
 }
+const radarTrack = (url) => once(new URL(url, location.href).href, async (u) => {
+  const got = await fetch(u);
+  if (!got.ok) throw new Error(`${got.status} for ${u}`);
+  return got.json();
+});
+const radarPicture = (meta, url) => once(new URL(meta.image, new URL(url, location.href)).href, async (u) => {
+  const img = new Image();
+  img.src = u;
+  await img.decode();
+  const canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+  canvas.getContext("2d").drawImage(img, 0, 0);
+  return canvas;
+});
 async function wantRadar() {
   const cut = current;
-  if (!radarOn() || !cut || cut.radar) return;
+  if (!radarOn() || !cut || cut.radars) return;
   cut.radarErr = null;
   try {
-    const r = C.RADAR.find((q) => q.key === preset().radar) || C.RADAR[0], { meta, canvas } = await loadRadar(r);
-    const runs = C.trackRuns(cut.f, cut.blk, meta.x, meta.y, meta.u), along = C.runAlong(runs, cut.f.L);
-    // along the line, only that stretch: a turn or a leg back would hang in front of it
-    cut.radar = { id: meta.id, canvas, runs: along ? [along] : runs, along: !!along, top: meta.top, bottom: meta.bottom };
-    if (along) {
-      const pts = along[0].s < along[along.length - 1].s ? along : along.slice().reverse(), ss = pts.map((p) => p.s), us = pts.map((p) => p.u);
+    const got = await Promise.all(C.radarOf(preset()).map(async (r) => {
+      const meta = await radarTrack(r.url), runs = C.trackRuns(cut.f, cut.blk, meta.x, meta.y, meta.u);
+      if (!runs.length) return null;
+      const line = C.runAlong(runs, cut.f.L);
+      // along the line, only that stretch: a turn or a leg back would hang in front of it
+      return { id: meta.id, canvas: await radarPicture(meta, r.url), meta, line, runs: line ? [line] : runs, along: !!line, top: meta.top, bottom: meta.bottom };
+    }));
+    // the one that follows the line fills the section
+    const radars = got.filter(Boolean), main = radars.find((r) => r.along);
+    if (main) {
+      const { line, meta } = main, pts = line[0].s < line[line.length - 1].s ? line : line.slice().reverse(), ss = pts.map((p) => p.s), us = pts.map((p) => p.u);
       for (const q of cut.rows) { q.radarU = C.alongAt(ss, us, q.s); q.pick = C.alongAt(meta.u, meta.bed, q.radarU); }
     }
+    cut.radars = radars;
   } catch (e) { cut.radarErr = e.message || String(e); }
 }
 
@@ -286,7 +297,7 @@ function drawSection() {
   const X = (s) => m.l + (s / f.L) * (W - m.l - m.r), Y = (z) => m.t + ((top - z) / (top - floor)) * (H - m.t - m.b);
   paintBands(g, rows, floor, top, X, Y);
   // the radargram over the bands, a column at a time, where it follows the line
-  const rad = radarOn() && current.radar && current.radar.along ? current.radar : null;
+  const rad = (radarOn() && current.radars && current.radars.find((r) => r.along)) || null;
   if (rad) {
     const cv = rad.canvas, x0 = m.l, x1 = W - m.r, us = rows.map((r) => r.radarU), ss = rows.map((r) => r.s);
     g.save(); g.beginPath(); g.rect(x0, m.t, x1 - x0, H - m.t - m.b); g.clip();
@@ -624,7 +635,7 @@ const ve = () => (state.ve > 0 ? state.ve : current ? C.autoExaggeration(current
 const posOf = (s, t, m) => C.place(s, t, m * ve(), { curve: current.curve, cs: current.f.L / 2, ct: (current.blk.t0 + current.blk.t1) / 2 });
 
 function drawBlock() {
-  drawCut(block, current, { ve: ve(), ice: state.ice, tint: tinted(), chart: state.chart && current ? current.chart : null, radar: radarOn() && current ? current.radar : null });
+  drawCut(block, current, { ve: ve(), ice: state.ice, tint: tinted(), chart: state.chart && current ? current.chart : null, radar: radarOn() && current ? current.radars : null });
   placePin();
 }
 
@@ -634,7 +645,7 @@ function defaultCamera() {
   // in front of the cut face (from the bare side for a block on both
   // sides), a little above it and towards A
   const back = Math.max(L, Math.abs(w1 - w0)) * 1.1, toward = current.side === 0 ? 1 : current.side;
-  return [L * 0.35, z + back * 0.45, toward * back * 0.9 - (w0 + w1) / 2 + (current.side === 0 ? back * 0.3 : 0), L / 2, z, -(w0 + w1) / 2];
+  return [L * 0.35, z + back * (preset().up ?? 0.45), toward * back * 0.9 - (w0 + w1) / 2 + (current.side === 0 ? back * 0.3 : 0), L / 2, z, -(w0 + w1) / 2];
 }
 
 function placePin() {
@@ -675,8 +686,9 @@ function renderReadout() {
   if (state.gebco) row("GEBCO read at", levels.gebco ? `about ${(levels.gebco / 1000).toFixed(1)} km north to south` : current.gebcoErr || "reading");
   if (state.chart) row("IBCSO chart at", levels.chart ? `${(levels.chart / 1000).toFixed(1)} km a pixel` : current.chartErr || "reading");
   if (radarOn()) {
-    const R = current.radar, km = R ? R.runs.reduce((a, r) => a + r.reduce((b, p, i) => b + (i ? Math.hypot(p.s - r[i - 1].s, p.t - r[i - 1].t) : 0), 0), 0) / 1000 : 0;
-    row("Radargram", R ? (km ? `${R.id}, ${km.toFixed(0)} km in the block${R.along ? ", along the line" : ""}` : `${R.id} does not cross this block`) : current.radarErr || "reading");
+    const km = (R) => R.runs.reduce((a, r) => a + r.reduce((b, p, i) => b + (i ? Math.hypot(p.s - r[i - 1].s, p.t - r[i - 1].t) : 0), 0), 0) / 1000;
+    const all = current.radars;
+    row("Radargrams", !all ? current.radarErr || "reading" : all.length ? all.map((R) => `${R.id} ${km(R).toFixed(0)} km${R.along ? " (along the line)" : ""}`).join(", ") : "none cross this block");
   }
   if (cost) row("Cost", `${cost.req} requests, ${(cost.bytes / 2 ** 20).toFixed(1)} MB, ${(cost.ms / 1000).toFixed(1)} s`);
   $("vert").textContent = `x ${ve()}${state.ve ? "" : " (auto)"}`;
@@ -761,7 +773,7 @@ function drawAll() {
 
 new ResizeObserver(() => drawSection()).observe($("section"));
 new ResizeObserver(() => drawMap()).observe($("cut-map"));
-function credits() { $("credit").textContent = ["bedmap", "rema", "gebco", ...(state.chart ? ["chart"] : [])].map((k) => C.SOURCES[k].credit).concat(radarOn() ? [(C.RADAR.find((r) => r.key === preset().radar) || C.RADAR[0]).credit] : []).join(". ") + "."; }
+function credits() { $("credit").textContent = ["bedmap", "rema", "gebco", ...(state.chart ? ["chart"] : [])].map((k) => C.SOURCES[k].credit).concat(radarOn() ? [C.RADAR_CREDIT] : []).join(". ") + "."; }
 credits();
 syncInputs();
 resize();

@@ -151,7 +151,19 @@ const nd = (v) => (v === -9999 ? NaN : v);
   const f = C.lineFrame(xy(p.a), xy(p.b)), run = C.runAlong(C.trackRuns(f, C.blockOf(f, p.w * 1000, p.side), m.x, m.y, m.u), f.L, 400, 0.99);
   ok(run !== null, "W54 within 400 m of its preset, end to end");
   ok(m.u.length === m.x.length && m.u.length === m.y.length && m.u.length === m.bed.length && m.top > m.bottom, "track and picks line up");
-  ok(C.RADAR.every((r) => C.PRESETS.some((q) => q.radar === r.key)), "every radargram has a line");
+  ok(C.RADAR.every((r) => C.PRESETS.some((q) => q.radar && q.radar.includes(r.key))), "every radargram has a line");
+  ok(C.PRESETS.every((q) => !q.radar || C.radarOf(q).length === q.radar.length), "every radargram a line names is there");
+  ok(C.radarOf({}).length === C.RADAR.length, "a line that names none may show them all");
+  // the four flights cross their block from end to end, side by side
+  const w = C.PRESETS.find((q) => q.key === "wise"), blk = C.blockOf(f, w.w * 1000, w.side);
+  const off = w.radar.map((k) => {
+    const g = JSON.parse(readFileSync(new URL(`../data/radar/wise-isodyn-${k}.json`, import.meta.url)));
+    ok(g.u.length === g.x.length && g.u.length === g.y.length && g.u.length === g.bed.length, `${k}: track and picks line up`);
+    const main = C.trackRuns(f, blk, g.x, g.y, g.u)[0], ss = main.map((q) => q.s), ts = main.map((q) => q.t).sort((a, b) => a - b);
+    ok(Math.max(...ss) - Math.min(...ss) > 0.95 * f.L, `${k} runs the length of the block`);
+    return ts[ts.length >> 1] / 1000;
+  });
+  ok(off.every((t, i) => Math.abs(t + 44 * i) < 3), `44 km apart ${off.map((t) => t.toFixed(1))}`);
 }
 
 // the exaggeration slider: automatic, true scale, x 500, and back

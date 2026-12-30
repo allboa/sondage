@@ -51,22 +51,26 @@ export const SOURCES = {
 // Radargrams that can hang in the block along the track they were flown: a
 // picture, and a JSON beside it with the track, the picture's heights and
 // the bed picks. Paths are from the page.
-export const RADAR = [
-  { key: "w54", label: "WISE-ISODYN flight W54 (2005-06)", url: "data/radar/wise-isodyn-w54.json",
-    credit: "Radargram: WISE-ISODYN flight W54, British Antarctic Survey, UK Polar Data Centre, Open Government Licence v3" }
-];
+export const RADAR = ["W54", "W17", "W26", "W19"].map((id) => ({
+  key: id.toLowerCase(), label: `WISE-ISODYN flight ${id} (2005-06)`, url: `data/radar/wise-isodyn-${id.toLowerCase()}.json`
+}));
+export const RADAR_CREDIT = "Radargrams: WISE-ISODYN (2005-06), British Antarctic Survey, UK Polar Data Centre, Open Government Licence v3";
+// The radargrams a line asks for, or all of them where it names none.
+export const radarOf = (preset) => (preset.radar ? RADAR.filter((r) => preset.radar.includes(r.key)) : RADAR);
 
 // Lines worth a look, as two longitude, latitude ends, sea end first; a
 // line may also bring its own block width (km), side (1 left, -1 right, 0
 // both, with the ice taken off the right), shape (flat or earth), tint
-// (true to colour the bared bed by its height) and radar (a RADAR key, for a
-// radargram shown from the start).
+// (true to colour the bared bed by its height), radar (RADAR keys, for
+// radargrams shown from the start) and up (how high the first view looks from,
+// 0.45 when not given).
 export const PRESETS = [
   { key: "amery", label: "Amery Ice Shelf to the Lambert Glacier", a: [73, -67.5], b: [68.5, -73.5] },
   { key: "totten", label: "Totten Glacier", a: [115.6, -65.9], b: [117.2, -68.6] },
   { key: "wilkes", label: "Wilkes Subglacial Basin, side to side", a: [160, -76], b: [125, -73.5], w: 1200, side: 0, curve: "earth", tint: true },
   { key: "cook", label: "Wilkes Subglacial Basin, up from Cook", a: [152.5, -68], b: [138, -79], w: 1000, side: 0, curve: "earth", tint: true },
-  { key: "w54", label: "Wilkes Subglacial Basin, along a radar flight", a: [157.378, -72.979], b: [146.489, -71.346], w: 100, side: 0, tint: true, radar: "w54" },
+  { key: "w54", label: "Wilkes Subglacial Basin, along a radar flight", a: [157.378, -72.979], b: [146.489, -71.346], w: 100, side: 0, tint: true, radar: ["w54"] },
+  { key: "wise", label: "Wilkes Subglacial Basin, four radar flights", a: [157.378, -72.979], b: [146.489, -71.346], w: 160, side: 0, tint: true, radar: ["w54", "w17", "w26", "w19"], up: 1.1 },
   { key: "thwaites", label: "Thwaites Glacier", a: [-105.6, -74.0], b: [-108.6, -76.6] },
   { key: "ross", label: "Ross Ice Shelf to the Siple Coast", a: [178, -77.6], b: [-150, -83.6] },
   { key: "pig", label: "Pine Island Glacier", a: [-101.8, -74.6], b: [-97.5, -75.6] },
