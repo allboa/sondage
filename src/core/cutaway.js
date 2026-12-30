@@ -53,8 +53,8 @@ export const SOURCES = {
 // the bed picks. Paths are from the page.
 export const RADAR = ["W54", "W17", "W26", "W19"].map((id) => ({
   key: id.toLowerCase(), label: `WISE-ISODYN flight ${id} (2005-06)`, url: `data/radar/wise-isodyn-${id.toLowerCase()}.json`,
-  // the whole radargram as Zarr, for zooming into the section
-  store: `data/radar/wise-isodyn.zarr/${id}`
+  // the whole radargram as Zarr, for zooming into the section (made by radar-lines; a draft address)
+  store: `https://data.source.coop/ausantarctic/ausantarctic-scratch/radar/wise-isodyn.zarr/${id}`
 }));
 export const RADAR_CREDIT = "Radargrams: WISE-ISODYN (2005-06), British Antarctic Survey, UK Polar Data Centre, Open Government Licence v3";
 // The radargrams a line asks for, or all of them where it names none.
