@@ -52,7 +52,9 @@ export const SOURCES = {
 // picture, and a JSON beside it with the track, the picture's heights and
 // the bed picks. Paths are from the page.
 export const RADAR = ["W54", "W17", "W26", "W19"].map((id) => ({
-  key: id.toLowerCase(), label: `WISE-ISODYN flight ${id} (2005-06)`, url: `data/radar/wise-isodyn-${id.toLowerCase()}.json`
+  key: id.toLowerCase(), label: `WISE-ISODYN flight ${id} (2005-06)`, url: `data/radar/wise-isodyn-${id.toLowerCase()}.json`,
+  // the whole radargram as Zarr, for zooming into the section (made by radar-lines; a draft address)
+  store: `https://data.source.coop/ausantarctic/ausantarctic-scratch/radar/wise-isodyn.zarr/${id}`
 }));
 export const RADAR_CREDIT = "Radargrams: WISE-ISODYN (2005-06), British Antarctic Survey, UK Polar Data Centre, Open Government Licence v3";
 // The radargrams a line asks for, or all of them where it names none.
@@ -65,6 +67,7 @@ export const radarOf = (preset) => (preset.radar ? RADAR.filter((r) => preset.ra
 // radargrams shown from the start) and up (how high the first view looks from,
 // 0.45 when not given).
 export const PRESETS = [
+  { key: "casey", label: "Casey to Dome C North", a: [110.3, -66.03], b: [124.81, -75.49], w: 200, site: "dcn" },
   { key: "amery", label: "Amery Ice Shelf to the Lambert Glacier", a: [73, -67.5], b: [68.5, -73.5] },
   { key: "totten", label: "Totten Glacier", a: [115.6, -65.9], b: [117.2, -68.6] },
   { key: "wilkes", label: "Wilkes Subglacial Basin, side to side", a: [160, -76], b: [125, -73.5], w: 1200, side: 0, curve: "earth", tint: true },
@@ -88,6 +91,13 @@ export const SITES = [
   { key: "domec", label: "Dome C (EPICA, Concordia)", ll: [123.35, -75.1] },
   { key: "domea", label: "Dome A (Kunlun)", ll: [77.37, -80.37] },
   { key: "dss", label: "Law Dome (DSS)", ll: [112.8, -66.77] }
+];
+
+// Stations: a white post on the surface and a label, on the map, the
+// section and the block, wherever one lies in the view.
+// Casey: AADC gazetteer, 66 16 57 S, 110 31 36 E.
+export const STATIONS = [
+  { key: "casey", label: "Casey", ll: [110.5267, -66.2825] }
 ];
 
 // A point's place in the line's frame: s metres along from a, t metres off
@@ -191,6 +201,9 @@ export function runAlong(runs, L, tol = 1000, part = 0.9) {
   }
   return best;
 }
+// The stretch of a track that follows the line, or null. A track wanders
+// from side to side of the line, so this takes no notice of a block's side.
+export const followed = (f, xs, ys, us, tol = 1000) => runAlong(trackRuns(f, { t0: -2 * tol, t1: 2 * tol }, xs, ys, us), f.L, tol);
 
 // The value of ys at u, between increasing us; NaN beside a gap.
 export function alongAt(us, ys, u) {

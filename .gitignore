@@ -1,2 +1,4 @@
 node_modules/
 .Rproj.user
+# radargram stores, until they are hosted
+data/radar/*.zarr

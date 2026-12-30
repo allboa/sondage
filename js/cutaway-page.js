@@ -12,6 +12,7 @@
 import * as THREE from "three";
 import * as C from "../src/core/cutaway.js";
 import * as GE from "../src/core/geoid.js";
+import * as RG from "../src/core/radargram.js";
 import { loadScript } from "./basemap-load.js";
 import { makeStage, readParams, hashWriter, shareLinks, oneOf, drawBlock as drawCut, paintBands, sectionLine, INK } from "../src/scene/index.js";
 
@@ -25,12 +26,14 @@ const GEOTIFF_JS = "https://cdn.jsdelivr.net/npm/geotiff@3.0.5/dist-browser/geot
 // ---------------------------------------------------------------- state
 
 // w, side, curve, site and tint left empty take the preset's own (or the usual)
-const defaults = { at: "amery", a: "", b: "", w: 0, side: "", curve: "", site: "", guide: 1, ve: 0, ice: "solid", rema: 1, gebco: 1, unc: 1, tint: "", chart: 0, radar: "", cam: null };
+const defaults = { at: "casey", a: "", b: "", w: 0, side: "", curve: "", site: "", guide: 1, ve: 0, ice: "solid", rema: 1, gebco: 1, unc: 1, tint: "", chart: 0, radar: "", sec: "", cam: null };
 const state = { ...defaults };
 const lonlat = (s) => { const v = String(s).split(",").map(Number); return v.length === 2 && v.every(isFinite) && v[1] < -50 && v[1] >= -90 ? s : undefined; };
 readParams(state, defaults, {
-  at: oneOf(C.PRESETS.map((p) => p.key), "amery"), a: lonlat, b: lonlat, ice: oneOf(["solid", "glass", "off"], "solid"),
+  at: oneOf(C.PRESETS.map((p) => p.key), "casey"), a: lonlat, b: lonlat, ice: oneOf(["solid", "glass", "off"], "solid"),
   side: oneOf(["1", "-1", "0"], ""), curve: oneOf(["flat", "earth"], ""), tint: oneOf(["0", "1"], ""), radar: oneOf(["0", "1"], ""),
+  // the part of the section in view: km from, km to, metres from, metres to
+  sec: (s) => { const v = String(s).split(",").map(Number); return v.length === 4 && v.every(isFinite) && v[1] > v[0] && v[3] > v[2] ? s : undefined; },
   site: (s) => (s === "none" || C.SITES.some((x) => x.key === s) || lonlat(s) ? s : undefined)
 });
 state.w = state.w ? Math.max(10, Math.min(3000, state.w)) : 0;
@@ -163,10 +166,11 @@ async function wantRadar() {
   try {
     const got = await Promise.all(C.radarOf(preset()).map(async (r) => {
       const meta = await radarTrack(r.url), runs = C.trackRuns(cut.f, cut.blk, meta.x, meta.y, meta.u);
-      if (!runs.length) return null;
-      const line = C.runAlong(runs, cut.f.L);
+      // whether it follows the line is asked of both sides, whichever the block shows
+      const line = C.followed(cut.f, meta.x, meta.y, meta.u);
+      if (!runs.length && !line) return null;
       // along the line, only that stretch: a turn or a leg back would hang in front of it
-      return { id: meta.id, canvas: await radarPicture(meta, r.url), meta, line, runs: line ? [line] : runs, along: !!line, top: meta.top, bottom: meta.bottom };
+      return { id: meta.id, store: r.store, canvas: await radarPicture(meta, r.url), meta, line, runs: line ? [line] : runs, along: !!line, top: meta.top, bottom: meta.bottom };
     }));
     // the one that follows the line fills the section
     const radars = got.filter(Boolean), main = radars.find((r) => r.along);
@@ -175,6 +179,7 @@ async function wantRadar() {
       for (const q of cut.rows) { q.radarU = C.alongAt(ss, us, q.s); q.pick = C.alongAt(meta.u, meta.bed, q.radarU); }
     }
     cut.radars = radars;
+    wantSectionDetail();
   } catch (e) { cut.radarErr = e.message || String(e); }
 }
 
@@ -236,7 +241,20 @@ async function build() {
     let top = 0;
     for (const l of all) if (l.top === l.top && l.top > top) top = l.top;
     top = Math.ceil((top + 200) / 100) * 100;
-    current = { f, blk, rows, grid, nu, nv, floor, top, res, N, side, curve: curved(), levels: { bedmap: bedmap.bed_topography.level }, cost: null, site: null };
+    // stations inside the block, with the surface under each
+    const tlo = Math.min(blk.t0, blk.t1), thi = Math.max(blk.t0, blk.t1);
+    const stations = C.STATIONS.map((x) => {
+      const p = toXY(x.ll[0], x.ll[1]), fr = C.frameOf(f, p);
+      // inside the block, or on the line's edge of it (within 5 km)
+      if (fr.s < 0 || fr.s > f.L || fr.t < Math.min(tlo, -5000) || fr.t > Math.max(thi, 5000)) return null;
+      const z = C.sample(bedmap.surface_topography, p[0], p[1]);
+      return { ...x, p, ...fr, top: z === z ? Math.max(0, z) : 0 };
+    }).filter(Boolean);
+    // a zoom belongs to the line it was made on
+    const lineKey = ends().a.concat(ends().b).join();
+    if (secLine && secLine !== lineKey && state.sec) { state.sec = ""; $("section-all").disabled = true; writeHash(); }
+    secLine = lineKey;
+    current = { f, blk, rows, grid, nu, nv, floor, top, res, N, side, curve: curved(), levels: { bedmap: bedmap.bed_topography.level }, cost: null, site: null, stations };
     drawAll();
     // REMA and GEBCO along the section, after the first picture
     const lineBox = [Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.max(A[0], B[0]), Math.max(A[1], B[1])];
@@ -285,7 +303,76 @@ async function build() {
 // faces of the block, so the two always agree.
 const line = sectionLine;
 
-let hoverS = null;
+let hoverS = null, secLine = "";
+// The part of the section in view, in metres: the whole of it, or what the
+// wheel and the drag have left (kept in state.sec).
+const wholeView = () => ({ s0: 0, s1: current.f.L, z0: current.floor, z1: current.top });
+const zoomed = () => !!state.sec;
+function viewNow() {
+  if (!state.sec) return wholeView();
+  const [a, b, c, d] = state.sec.split(",").map(Number);
+  return RG.clampView({ s0: a * 1000, s1: b * 1000, z0: c, z1: d }, wholeView());
+}
+function setSectionView(v) {
+  const w = wholeView(), all = v.s1 - v.s0 > 0.999 * w.s1 && v.z1 - v.z0 > 0.999 * (w.z1 - w.z0);
+  state.sec = all ? "" : [(v.s0 / 1000).toFixed(3), (v.s1 / 1000).toFixed(3), v.z0.toFixed(1), v.z1.toFixed(1)].join(",");
+  $("section-all").disabled = all;
+  writeHash(); drawSection(); wantSectionDetail();
+}
+// a point of the canvas (CSS pixels) as distance and height
+function pointOf(e) {
+  const r = $("section").getBoundingClientRect(), v = viewNow();
+  const x = (e.clientX - r.left - 52) / (r.width - 64), y = (e.clientY - r.top - 18) / (r.height - 44);
+  return { s: v.s0 + Math.max(0, Math.min(1, x)) * (v.s1 - v.s0), z: v.z1 - Math.max(0, Math.min(1, y)) * (v.z1 - v.z0), w: r.width - 64, h: r.height - 44 };
+}
+
+// The part in view read from the whole radargram, once the view has rested,
+// and painted over the small picture. Only when zoomed in; if the store
+// cannot be read the picture stays.
+let secTimer = 0, secTicket = 0;
+function wantSectionDetail() { clearTimeout(secTimer); secTimer = setTimeout(readSectionDetail, 200); }
+async function readSectionDetail() {
+  const cut = current, rad = radarOn() && cut && cut.radars && cut.radars.find((r) => r.along), ticket = ++secTicket;
+  if (!rad || !rad.store || !zoomed()) return;
+  const v = viewNow(), k = devicePixelRatio, c = $("section"), w = Math.round((c.clientWidth - 64) * k), h = Math.round((c.clientHeight - 44) * k);
+  try {
+    setStatus("Reading the radargram...");
+    const { openRadargram } = await import("../src/read/radargram.js");
+    const [R, g] = await Promise.all([openRadargram(new URL(rad.store, location.href).href), loadGeoid()]);
+    // pixel edges as traces of the flight, whichever way it was flown; the
+    // small picture can be one leg of it, from start
+    const us = cut.rows.map((r) => r.radarU), ss = cut.rows.map((r) => r.s), { start, length } = rad.meta;
+    const at = (x) => { const u = C.alongAt(ss, us, v.s0 + (x / w) * (v.s1 - v.s0)); return u === u ? RG.indexOf(R.distance, start + u * length) : NaN; };
+    const edge = Array.from({ length: w + 1 }, (_, x) => at(x)), in_ = edge.filter((t) => t === t);
+    if (!in_.length) { setStatus(""); return; }
+    const t0 = Math.floor(in_.reduce((a, b) => Math.min(a, b))), t1 = Math.ceil(in_.reduce((a, b) => Math.max(a, b)));
+    // heights above EGM2008, as the grids are
+    const geoidAt = (i) => { const [lon, lat] = toLL(R.x[i], R.y[i]); return GE.undulation(g, lon, lat); };
+    let lo = Infinity, hi = -Infinity;
+    const cols = Array.from({ length: w }, (_, x) => {
+      const a = edge[x], b = edge[x + 1];
+      if (!(a === a && b === b)) return null;
+      const i = Math.min(R.x.length - 1, Math.round((a + b) / 2)), N = geoidAt(i), q = { a: Math.min(a, b), b: Math.max(a, b), pick: R.pick[i], surface: R.surface[i] - N, bed: R.bed[i] - N };
+      lo = Math.min(lo, RG.sampleAt(q.pick, q.surface - v.z1)); hi = Math.max(hi, RG.sampleAt(q.pick, q.surface - Math.max(v.z0, q.bed - 250)));
+      return q;
+    });
+    const n0 = Math.max(0, Math.floor(lo)), n1 = Math.min(R.samples, Math.ceil(hi) + 1);
+    if (n1 <= n0) { setStatus(""); return; }
+    const f = RG.chooseFactor(R.levels.map((l) => l.factor), t1 - t0 + 1, n1 - n0, w, h), L = R.levels.find((l) => l.factor === f);
+    const [cell, typical] = await Promise.all([L.window(Math.floor(t0 / f), Math.ceil((t1 + 1) / f), Math.floor(n0 / f) - 1, Math.ceil(n1 / f) + 2), L.typical()]);
+    if (ticket !== secTicket || cut !== current) return;
+    const columns = (x) => { const q = cols[x]; if (!q) return null; const from = Math.round(q.a / f), to = Math.max(from, Math.round(q.b / f) - 1); return { from: Math.min(from, L.traces - 1), to: Math.min(to, L.traces - 1), pick: q.pick, surface: q.surface, bed: q.bed }; };
+    const px = RG.paintSection({ w, h, z0: v.z0, z1: v.z1, factor: f, columns, cell, typical });
+    const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h;
+    canvas.getContext("2d").putImageData(new ImageData(px, w, h), 0, 0);
+    rad.detail = { canvas, view: v, factor: f }; rad.reads = R.reads(); rad.detailErr = null;
+    setStatus("");
+  } catch (e) {
+    if (ticket !== secTicket || cut !== current) return;
+    rad.detailErr = e.message || String(e); setStatus("");
+  }
+  drawSection(); renderReadout();
+}
 function drawSection() {
   const c = $("section"), g = c.getContext("2d");
   const W = (c.width = c.clientWidth * devicePixelRatio), H = (c.height = c.clientHeight * devicePixelRatio);
@@ -293,19 +380,29 @@ function drawSection() {
   g.fillStyle = INK.sky; g.fillRect(0, 0, W, H);
   if (!current) return;
   const k = devicePixelRatio, m = { l: 52 * k, r: 12 * k, t: 18 * k, b: 26 * k };
-  const { rows, floor, top, f } = current;
-  const X = (s) => m.l + (s / f.L) * (W - m.l - m.r), Y = (z) => m.t + ((top - z) / (top - floor)) * (H - m.t - m.b);
-  paintBands(g, rows, floor, top, X, Y);
+  const { rows, f } = current, { s0, s1, z0: floor, z1: top } = viewNow();
+  const X = (s) => m.l + ((s - s0) / (s1 - s0)) * (W - m.l - m.r), Y = (z) => m.t + ((top - z) / (top - floor)) * (H - m.t - m.b);
+  g.save(); g.beginPath(); g.rect(m.l, m.t, W - m.l - m.r, H - m.t - m.b); g.clip();
+  paintBands(g, rows, Math.min(floor, current.floor), top, X, Y);
   // the radargram over the bands, a column at a time, where it follows the line
   const rad = (radarOn() && current.radars && current.radars.find((r) => r.along)) || null;
   if (rad) {
     const cv = rad.canvas, x0 = m.l, x1 = W - m.r, us = rows.map((r) => r.radarU), ss = rows.map((r) => r.s);
-    g.save(); g.beginPath(); g.rect(x0, m.t, x1 - x0, H - m.t - m.b); g.clip();
     for (let x = x0; x < x1; x++) {
-      const u = C.alongAt(ss, us, ((x + 0.5 - x0) / (x1 - x0)) * f.L);
+      const u = C.alongAt(ss, us, s0 + ((x + 0.5 - x0) / (x1 - x0)) * (s1 - s0));
       if (u === u) g.drawImage(cv, Math.min(cv.width - 1, Math.floor(u * cv.width)), 0, 1, cv.height, x, Y(rad.top), 1, Y(rad.bottom) - Y(rad.top));
     }
-    g.restore();
+    // the part in view from the whole radargram, over the small picture
+    const d = rad.detail;
+    if (d && zoomed()) {
+      const xa = X(d.view.s0), ya = Y(d.view.z1);
+      g.clearRect(xa, ya, X(d.view.s1) - xa, Y(d.view.z0) - ya);
+      g.save(); g.beginPath(); g.rect(xa, ya, X(d.view.s1) - xa, Y(d.view.z0) - ya); g.clip();
+      g.fillStyle = INK.sky; g.fillRect(xa, ya, X(d.view.s1) - xa, Y(d.view.z0) - ya);
+      paintBands(g, rows, Math.min(floor, current.floor), top, X, Y);
+      g.restore();
+      g.drawImage(d.canvas, xa, ya, X(d.view.s1) - xa, Y(d.view.z0) - ya);
+    }
   }
   // the bed's uncertainty, as a band about it
   if (state.unc) {
@@ -321,6 +418,7 @@ function drawSection() {
   line(g, rows, (r) => (r.l.ice > 0 ? r.l.top : NaN), X, Y, INK.surface, 1 * k);
   if (state.gebco) line(g, rows, (r) => r.gebco, X, Y, INK.gebco, 1.2 * k, [4 * k, 3 * k]);
   if (state.rema) line(g, rows, (r) => r.rema, X, Y, INK.rema, 1.2 * k);
+  g.restore();
   // sea level, grid and labels
   g.font = `${11 * k}px system-ui, sans-serif`;
   g.strokeStyle = INK.grid; g.fillStyle = INK.text; g.lineWidth = 1;
@@ -330,27 +428,36 @@ function drawSection() {
     g.beginPath(); g.moveTo(m.l, Y(z)); g.lineTo(W - m.r, Y(z)); g.stroke();
     g.fillText(`${z} m`, m.l - 4 * k, Y(z) + 4 * k);
   }
-  const xs = niceStep(f.L / 1000 / 6);
+  const xs = niceStep((s1 - s0) / 1000 / 6), inS = (s) => s >= s0 && s <= s1;
   g.textAlign = "center";
-  for (let d = 0; d <= f.L / 1000; d += xs) g.fillText(`${d} km`, X(d * 1000), H - 8 * k);
-  g.strokeStyle = "rgba(127,224,255,0.6)"; g.setLineDash([2 * k, 3 * k]);
-  g.beginPath(); g.moveTo(m.l, Y(0)); g.lineTo(W - m.r, Y(0)); g.stroke(); g.setLineDash([]);
+  for (let i = Math.ceil(s0 / 1000 / xs - 1e-9); i * xs <= s1 / 1000 + 1e-9; i++) g.fillText(`${+(i * xs).toFixed(2)} km`, Math.min(X(i * xs * 1000), W - 24 * k), H - 8 * k);
+  if (floor <= 0 && top >= 0) {
+    g.strokeStyle = "rgba(127,224,255,0.6)"; g.setLineDash([2 * k, 3 * k]);
+    g.beginPath(); g.moveTo(m.l, Y(0)); g.lineTo(W - m.r, Y(0)); g.stroke(); g.setLineDash([]);
+  }
   // grounding lines
   const S = C.summary(rows);
   g.strokeStyle = INK.ground; g.lineWidth = 1.2 * k;
-  for (const s of S.grounding) { g.beginPath(); g.moveTo(X(s), m.t); g.lineTo(X(s), H - m.b); g.stroke(); }
+  for (const s of S.grounding.filter(inS)) { g.beginPath(); g.moveTo(X(s), m.t); g.lineTo(X(s), H - m.b); g.stroke(); }
   // the drill site, where it lies near the line
   const st = current.site;
-  if (st && Math.abs(st.t) < Math.max(20000, 0.03 * f.L) && st.s >= 0 && st.s <= f.L) {
+  if (st && Math.abs(st.t) < Math.max(20000, 0.03 * f.L) && st.s >= 0 && st.s <= f.L && inS(st.s) && !zoomed()) {
     g.strokeStyle = "#ff3b3b"; g.lineWidth = 2 * k;
     g.beginPath(); g.moveTo(X(st.s), Y(st.l.top === st.l.top ? st.l.top + (top - floor) * 0.08 : top)); g.lineTo(X(st.s), Y(st.l.bed === st.l.bed ? st.l.bed : floor)); g.stroke();
     g.fillStyle = "#ff8080"; g.textAlign = "center"; g.fillText(st.short, X(st.s), m.t + 10 * k);
   }
+  // stations near the line: a white tick down to the surface, and a name
+  g.strokeStyle = "#fff"; g.fillStyle = "#fff"; g.lineWidth = 1.5 * k; g.textAlign = "center";
+  for (const x of current.stations || []) {
+    if (Math.abs(x.t) > Math.max(20000, 0.03 * f.L) || !inS(x.s) || zoomed()) continue;
+    g.beginPath(); g.moveTo(X(x.s), m.t + 26 * k); g.lineTo(X(x.s), Y(x.top)); g.stroke();
+    g.fillText(x.label, X(x.s), m.t + 22 * k);
+  }
   // the vertical exaggeration as drawn
-  const ve = ((f.L / (W - m.l - m.r)) / ((top - floor) / (H - m.t - m.b)));
+  const ve = (((s1 - s0) / (W - m.l - m.r)) / ((top - floor) / (H - m.t - m.b)));
   g.textAlign = "left"; g.fillStyle = INK.text;
-  g.fillText(`A  (vertical x ${ve.toFixed(0)})`, m.l + 4 * k, m.t - 5 * k);
-  g.textAlign = "right"; g.fillText("B", W - m.r, m.t - 5 * k);
+  g.fillText(`${zoomed() ? "" : "A  "}(vertical x ${ve.toFixed(ve < 3 ? 1 : 0)})`, m.l + 4 * k, m.t - 5 * k);
+  g.textAlign = "right"; if (!zoomed()) g.fillText("B", W - m.r, m.t - 5 * k);
   // the hovered sample
   if (hoverS !== null) {
     const i = Math.round((hoverS / f.L) * (rows.length - 1)), r = rows[i], l = r.l;
@@ -375,9 +482,27 @@ function niceStep(raw) {
 $("section").addEventListener("mousemove", (e) => {
   if (!current) return;
   const r = e.target.getBoundingClientRect(), x = e.clientX - r.left;
-  hoverS = Math.max(0, Math.min(1, (x - 52) / (r.width - 64))) * current.f.L;
+  const v = viewNow();
+  hoverS = v.s0 + Math.max(0, Math.min(1, (x - 52) / (r.width - 64))) * (v.s1 - v.s0);
   drawSection(); drawMap(); placePin();
 });
+$("section").addEventListener("wheel", (e) => {
+  if (!current) return;
+  e.preventDefault();
+  const p = pointOf(e), px = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+  setSectionView(RG.zoomView(viewNow(), p.s, p.z, Math.exp(-Math.max(-300, Math.min(300, px)) * 0.002), wholeView()));
+}, { passive: false });
+$("section").addEventListener("pointerdown", (e) => {
+  if (!current || !zoomed() || e.button) return;
+  const v = viewNow(), p = pointOf(e), x = e.clientX, y = e.clientY, c = $("section");
+  c.setPointerCapture(e.pointerId); c.style.cursor = "grabbing";
+  const move = (q) => { const ds = ((q.clientX - x) / p.w) * (v.s1 - v.s0), dz = ((q.clientY - y) / p.h) * (v.z1 - v.z0); setSectionView(RG.clampView({ s0: v.s0 - ds, s1: v.s1 - ds, z0: v.z0 + dz, z1: v.z1 + dz }, wholeView())); };
+  const up = () => { c.removeEventListener("pointermove", move); c.removeEventListener("pointerup", up); c.removeEventListener("pointercancel", up); c.style.cursor = ""; };
+  c.addEventListener("pointermove", move); c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up);
+});
+const wholeSection = () => { if (current) setSectionView(wholeView()); };
+$("section").addEventListener("dblclick", wholeSection);
+$("section-all").addEventListener("click", wholeSection);
 $("section").addEventListener("mouseleave", () => { hoverS = null; drawSection(); drawMap(); placePin(); });
 
 // ---------------------------------------------------------------- the map
@@ -499,6 +624,13 @@ function drawMap() {
     const [x, y] = P(sp);
     g.fillStyle = "#ff3b3b"; g.strokeStyle = "#fff"; g.lineWidth = k;
     g.beginPath(); g.arc(x, y, 3.5 * k, 0, 7); g.fill(); g.stroke();
+  }
+  // stations: a white square and a name
+  for (const x of C.STATIONS) {
+    const [sx, sy] = P(toXY(x.ll[0], x.ll[1]));
+    g.fillStyle = "#fff"; g.strokeStyle = "rgba(5,7,13,0.9)"; g.lineWidth = k;
+    g.fillRect(sx - 3 * k, sy - 3 * k, 6 * k, 6 * k); g.strokeRect(sx - 3 * k, sy - 3 * k, 6 * k, 6 * k);
+    g.textAlign = "center"; g.fillText(x.label, sx, sy + 16 * k); g.textAlign = "left";
   }
   // a scale bar, bottom left (true at 71S; the map is polar stereographic)
   const bar = C.scaleBar(2 * view.half), bw = (bar / (2 * view.half)) * W, bx = 8 * k, by = H - 10 * k;
@@ -689,6 +821,9 @@ function renderReadout() {
     const km = (R) => R.runs.reduce((a, r) => a + r.reduce((b, p, i) => b + (i ? Math.hypot(p.s - r[i - 1].s, p.t - r[i - 1].t) : 0), 0), 0) / 1000;
     const all = current.radars;
     row("Radargrams", !all ? current.radarErr || "reading" : all.length ? all.map((R) => `${R.id} ${km(R).toFixed(0)} km${R.along ? " (along the line)" : ""}`).join(", ") : "none cross this block");
+    const D = all && all.find((r) => r.along);
+    if (D && zoomed() && D.detailErr) row("Section detail", `the whole radargram could not be read (${D.detailErr})`);
+    else if (D && zoomed() && D.detail) row("Section detail", `${D.detail.factor === 1 ? "every trace and sample" : `${D.detail.factor} traces by ${D.detail.factor} samples to a cell`}; ${(D.reads.bytes / 2 ** 20).toFixed(1)} MB read in ${D.reads.reads} requests`);
   }
   if (cost) row("Cost", `${cost.req} requests, ${(cost.bytes / 2 ** 20).toFixed(1)} MB, ${(cost.ms / 1000).toFixed(1)} s`);
   $("vert").textContent = `x ${ve()}${state.ve ? "" : " (auto)"}`;
@@ -708,12 +843,12 @@ function syncInputs() {
   $("ice").value = state.ice;
   $("guide").checked = !!state.guide;
   $("rema").checked = !!state.rema; $("gebco").checked = !!state.gebco; $("unc").checked = !!state.unc;
-  $("tint").checked = tinted(); $("chart").checked = !!state.chart; $("radar").checked = radarOn();
+  $("section-all").disabled = !state.sec; $("tint").checked = tinted(); $("chart").checked = !!state.chart; $("radar").checked = radarOn();
 }
 
 for (const p of C.PRESETS) { const o = document.createElement("option"); o.value = p.key; o.textContent = p.label; $("preset").append(o); }
 $("preset").addEventListener("change", () => {
-  state.at = $("preset").value; state.a = state.b = ""; state.w = 0; state.side = state.curve = state.site = state.tint = state.radar = ""; state.cam = null;
+  state.at = $("preset").value; state.a = state.b = ""; state.w = 0; state.side = state.curve = state.site = state.tint = state.radar = state.sec = ""; state.cam = null;
   syncInputs(); writeHash(); credits(); build();
 });
 for (const x of C.SITES) { const o = document.createElement("option"); o.value = x.key; o.textContent = x.label; $("site").insertBefore(o, $("site").lastElementChild); }
@@ -747,7 +882,7 @@ $("ice").addEventListener("change", () => { state.ice = $("ice").value; writeHas
 for (const id of ["rema", "gebco", "unc"]) $(id).addEventListener("change", () => { state[id] = $(id).checked ? 1 : 0; writeHash(); if (id === "unc") drawSection(); else build(); });
 $("tint").addEventListener("change", () => { state.tint = $("tint").checked ? "1" : "0"; writeHash(); drawBlock(); });
 $("chart").addEventListener("change", async () => { state.chart = $("chart").checked ? 1 : 0; writeHash(); credits(); await wantChart(); drawBlock(); renderReadout(); });
-$("radar").addEventListener("change", async () => { state.radar = $("radar").checked ? "1" : "0"; writeHash(); credits(); await wantRadar(); drawSection(); drawBlock(); renderReadout(); });
+$("radar").addEventListener("change", async () => { state.radar = $("radar").checked ? "1" : "0"; writeHash(); credits(); await wantRadar(); drawSection(); drawBlock(); renderReadout(); wantSectionDetail(); });
 $("reset-view").addEventListener("click", () => { state.cam = null; setCamera(defaultCamera()); writeHash(); });
 $("csv").addEventListener("click", () => {
   if (!current) return;
@@ -771,7 +906,7 @@ function drawAll() {
 
 // ---------------------------------------------------------------- start
 
-new ResizeObserver(() => drawSection()).observe($("section"));
+new ResizeObserver(() => { drawSection(); wantSectionDetail(); }).observe($("section"));
 new ResizeObserver(() => drawMap()).observe($("cut-map"));
 function credits() { $("credit").textContent = ["bedmap", "rema", "gebco", ...(state.chart ? ["chart"] : [])].map((k) => C.SOURCES[k].credit).concat(radarOn() ? [C.RADAR_CREDIT] : []).join(". ") + "."; }
 credits();

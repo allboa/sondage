@@ -95,6 +95,7 @@ const nd = (v) => (v === -9999 ? NaN : v);
   ok(g.ice === 0 && g.top === 1240 && g.wasIce && g.water === null, `bare ${JSON.stringify(g)}`);
   ok(C.bare(C.layer(NaN, NaN, -588, NaN)).kind === "sea", "the sea stays the sea");
   ok(C.SITES.every((x) => x.ll[1] < -60) && C.PRESETS.find((x) => x.key === "dcn").site === "dcn", "sites");
+  ok(C.STATIONS.every((x) => x.ll[1] < -60) && C.PRESETS[0].key === "casey" && C.PRESETS[0].site === "dcn", "stations and the default line");
   const m = (ll) => proj4("EPSG:4326", "+proj=stere +lat_0=-90 +lat_ts=-71 +lon_0=0 +datum=WGS84", ll);
   const site = (key) => m(C.SITES.find((x) => x.key === key).ll);
   // the drilling diaries put Little Dome C 40 km from Dome C North
@@ -105,6 +106,12 @@ const nd = (v) => (v === -9999 ? NaN : v);
   for (const key of ["dcn", "domec"]) {
     const o = C.offLine(m(line.a), m(line.b), site(key));
     ok(o.d < 1000, `the line misses ${key} by ${Math.round(o.d)} m`);
+  }
+  // the default line runs from Casey through Dome C North
+  const casey = C.PRESETS.find((x) => x.key === "casey");
+  for (const p of [m(C.STATIONS.find((x) => x.key === "casey").ll), site("dcn")]) {
+    const o = C.offLine(m(casey.a), m(casey.b), p);
+    ok(o.d < 1000 && o.u > 0 && o.u < 1, `the Casey line misses a point by ${Math.round(o.d)} m`);
   }
 }
 
@@ -192,6 +199,15 @@ ok(C.PRESETS.every((p) => p.a[1] < -50 && p.b[1] < -50), "presets in the south")
   const f = C.viewOf([[0, 0], [20000, 10000]], 1.5);
   ok(f.cx === 10000 && f.cy === 5000 && f.half === 15000, `fit two points (${JSON.stringify(f)})`);
   ok(C.scaleBar(100000) === 20000 && C.scaleBar(6667000) === 1000000 && C.scaleBar(5000) === 1000, "scale bar lengths");
+}
+
+// a flight that wanders across the line still follows it, though a block on
+// one side of the line cuts it up
+{
+  const f = C.lineFrame([0, 0], [100000, 0]), xs = Array.from({ length: 101 }, (_, i) => i * 1000), ys = xs.map((x, i) => (i % 2 ? 300 : -300)), us = xs.map((x) => x / 100000);
+  ok(C.runAlong(C.trackRuns(f, { t0: 0, t1: 50000 }, xs, ys, us), f.L) === null, "cut up by a one-sided block");
+  const r = C.followed(f, xs, ys, us); ok(r && r.length > 100, "followed, wandering across the line");
+  ok(C.followed(f, xs, ys.map((y) => y + 1500), us) === null, "not followed from 1500 m off");
 }
 
 console.log(fails ? `${fails} failed` : "cutaway: all checks pass");
