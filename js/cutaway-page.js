@@ -25,12 +25,12 @@ const GEOTIFF_JS = "https://cdn.jsdelivr.net/npm/geotiff@3.0.5/dist-browser/geot
 // ---------------------------------------------------------------- state
 
 // w, side, curve, site and tint left empty take the preset's own (or the usual)
-const defaults = { at: "amery", a: "", b: "", w: 0, side: "", curve: "", site: "", guide: 1, ve: 0, ice: "solid", rema: 1, gebco: 1, unc: 1, tint: "", chart: 0, cam: null };
+const defaults = { at: "amery", a: "", b: "", w: 0, side: "", curve: "", site: "", guide: 1, ve: 0, ice: "solid", rema: 1, gebco: 1, unc: 1, tint: "", chart: 0, radar: "", cam: null };
 const state = { ...defaults };
 const lonlat = (s) => { const v = String(s).split(",").map(Number); return v.length === 2 && v.every(isFinite) && v[1] < -50 && v[1] >= -90 ? s : undefined; };
 readParams(state, defaults, {
   at: oneOf(C.PRESETS.map((p) => p.key), "amery"), a: lonlat, b: lonlat, ice: oneOf(["solid", "glass", "off"], "solid"),
-  side: oneOf(["1", "-1", "0"], ""), curve: oneOf(["flat", "earth"], ""), tint: oneOf(["0", "1"], ""),
+  side: oneOf(["1", "-1", "0"], ""), curve: oneOf(["flat", "earth"], ""), tint: oneOf(["0", "1"], ""), radar: oneOf(["0", "1"], ""),
   site: (s) => (s === "none" || C.SITES.some((x) => x.key === s) || lonlat(s) ? s : undefined)
 });
 state.w = state.w ? Math.max(10, Math.min(3000, state.w)) : 0;
@@ -42,6 +42,7 @@ const widthKm = () => state.w || preset().w || 120;
 const sideOf = () => (state.side !== "" ? +state.side : preset().side ?? 1);
 const curved = () => (state.curve || preset().curve || "flat") === "earth";
 const tinted = () => (state.tint !== "" ? state.tint === "1" : !!preset().tint);
+const radarOn = () => (state.radar !== "" ? state.radar === "1" : !!preset().radar);
 // the drill site: a named site, a typed longitude,latitude, or the preset's
 function siteOf() {
   const k = state.site || preset().site || "none";
@@ -131,6 +132,41 @@ async function wantChart() {
   if (cut === current) setStatus(cut.chartErr ? `The IBCSO chart did not load (${cut.chartErr})` : "");
 }
 
+// The radargram, read once, and hung in the cut it is wanted for.
+const radars = new Map();
+function loadRadar(r) {
+  if (!radars.has(r.key)) {
+    const p = (async () => {
+      const got = await fetch(r.url);
+      if (!got.ok) throw new Error(`${got.status} for ${r.url}`);
+      const meta = await got.json(), img = new Image();
+      img.src = new URL(meta.image, new URL(r.url, location.href)).href;
+      await img.decode();
+      const canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+      canvas.getContext("2d").drawImage(img, 0, 0);
+      return { meta, canvas };
+    })();
+    p.catch(() => radars.delete(r.key));
+    radars.set(r.key, p);
+  }
+  return radars.get(r.key);
+}
+async function wantRadar() {
+  const cut = current;
+  if (!radarOn() || !cut || cut.radar) return;
+  cut.radarErr = null;
+  try {
+    const r = C.RADAR.find((q) => q.key === preset().radar) || C.RADAR[0], { meta, canvas } = await loadRadar(r);
+    const runs = C.trackRuns(cut.f, cut.blk, meta.x, meta.y, meta.u), along = C.runAlong(runs, cut.f.L);
+    // along the line, only that stretch: a turn or a leg back would hang in front of it
+    cut.radar = { id: meta.id, canvas, runs: along ? [along] : runs, along: !!along, top: meta.top, bottom: meta.bottom };
+    if (along) {
+      const pts = along[0].s < along[along.length - 1].s ? along : along.slice().reverse(), ss = pts.map((p) => p.s), us = pts.map((p) => p.u);
+      for (const q of cut.rows) { q.radarU = C.alongAt(ss, us, q.s); q.pick = C.alongAt(meta.u, meta.bed, q.radarU); }
+    }
+  } catch (e) { cut.radarErr = e.message || String(e); }
+}
+
 // A drill site at Bedmap3's full resolution: every array in a small window
 // round it.
 async function readSite(site, f) {
@@ -206,6 +242,7 @@ async function build() {
       for (const r of rows) { const v = C.sample(w, r.p[0], r.p[1]); r.rema = v === v ? v - GE.undulation(g, r.ll[0], r.ll[1]) : NaN; }
     })().catch((e) => { current.remaErr = e.message || String(e); }));
     if (state.chart) extras.push(wantChart());
+    if (radarOn()) extras.push(wantRadar());
     if (state.gebco) extras.push((async () => {
       setStatus("Reading GEBCO 2026...");
       const L = await openCog(C.SOURCES.gebco.url);
@@ -248,6 +285,17 @@ function drawSection() {
   const { rows, floor, top, f } = current;
   const X = (s) => m.l + (s / f.L) * (W - m.l - m.r), Y = (z) => m.t + ((top - z) / (top - floor)) * (H - m.t - m.b);
   paintBands(g, rows, floor, top, X, Y);
+  // the radargram over the bands, a column at a time, where it follows the line
+  const rad = radarOn() && current.radar && current.radar.along ? current.radar : null;
+  if (rad) {
+    const cv = rad.canvas, x0 = m.l, x1 = W - m.r, us = rows.map((r) => r.radarU), ss = rows.map((r) => r.s);
+    g.save(); g.beginPath(); g.rect(x0, m.t, x1 - x0, H - m.t - m.b); g.clip();
+    for (let x = x0; x < x1; x++) {
+      const u = C.alongAt(ss, us, ((x + 0.5 - x0) / (x1 - x0)) * f.L);
+      if (u === u) g.drawImage(cv, Math.min(cv.width - 1, Math.floor(u * cv.width)), 0, 1, cv.height, x, Y(rad.top), 1, Y(rad.bottom) - Y(rad.top));
+    }
+    g.restore();
+  }
   // the bed's uncertainty, as a band about it
   if (state.unc) {
     g.fillStyle = INK.unc;
@@ -258,6 +306,7 @@ function drawSection() {
     g.closePath(); g.fill();
   }
   line(g, rows, (r) => r.l.bed, X, Y, INK.bed, 1.2 * k);
+  if (rad) line(g, rows, (r) => r.pick, X, Y, INK.pick, 1.2 * k, [3 * k, 6 * k]);
   line(g, rows, (r) => (r.l.ice > 0 ? r.l.top : NaN), X, Y, INK.surface, 1 * k);
   if (state.gebco) line(g, rows, (r) => r.gebco, X, Y, INK.gebco, 1.2 * k, [4 * k, 3 * k]);
   if (state.rema) line(g, rows, (r) => r.rema, X, Y, INK.rema, 1.2 * k);
@@ -300,6 +349,7 @@ function drawSection() {
     if (l.top === l.top) parts.push(`surface ${l.top.toFixed(0)} m`);
     if (l.water && l.kind === "floating") parts.push(`cavity ${(l.water[0] - l.water[1]).toFixed(0)} m`);
     if (l.bed === l.bed) parts.push(`bed ${l.bed.toFixed(0)}${r.unc === r.unc ? ` \u00b1 ${r.unc.toFixed(0)}` : ""} m`);
+    if (rad && r.pick === r.pick) parts.push(`radar bed ${r.pick.toFixed(0)} m`);
     if (r.rema === r.rema && r.rema !== undefined) parts.push(`REMA ${r.rema.toFixed(0)} m`);
     if (r.gebco === r.gebco && r.gebco !== undefined) parts.push(`GEBCO ${r.gebco.toFixed(0)} m`);
     g.textAlign = "right"; g.fillStyle = "#fff";
@@ -574,7 +624,7 @@ const ve = () => (state.ve > 0 ? state.ve : current ? C.autoExaggeration(current
 const posOf = (s, t, m) => C.place(s, t, m * ve(), { curve: current.curve, cs: current.f.L / 2, ct: (current.blk.t0 + current.blk.t1) / 2 });
 
 function drawBlock() {
-  drawCut(block, current, { ve: ve(), ice: state.ice, tint: tinted(), chart: state.chart && current ? current.chart : null });
+  drawCut(block, current, { ve: ve(), ice: state.ice, tint: tinted(), chart: state.chart && current ? current.chart : null, radar: radarOn() && current ? current.radar : null });
   placePin();
 }
 
@@ -624,6 +674,10 @@ function renderReadout() {
   if (state.rema) row("REMA read at", levels.rema ? `${levels.rema} m, minus EGM2008` : current.remaErr || "reading");
   if (state.gebco) row("GEBCO read at", levels.gebco ? `about ${(levels.gebco / 1000).toFixed(1)} km north to south` : current.gebcoErr || "reading");
   if (state.chart) row("IBCSO chart at", levels.chart ? `${(levels.chart / 1000).toFixed(1)} km a pixel` : current.chartErr || "reading");
+  if (radarOn()) {
+    const R = current.radar, km = R ? R.runs.reduce((a, r) => a + r.reduce((b, p, i) => b + (i ? Math.hypot(p.s - r[i - 1].s, p.t - r[i - 1].t) : 0), 0), 0) / 1000 : 0;
+    row("Radargram", R ? (km ? `${R.id}, ${km.toFixed(0)} km in the block${R.along ? ", along the line" : ""}` : `${R.id} does not cross this block`) : current.radarErr || "reading");
+  }
   if (cost) row("Cost", `${cost.req} requests, ${(cost.bytes / 2 ** 20).toFixed(1)} MB, ${(cost.ms / 1000).toFixed(1)} s`);
   $("vert").textContent = `x ${ve()}${state.ve ? "" : " (auto)"}`;
 }
@@ -642,13 +696,13 @@ function syncInputs() {
   $("ice").value = state.ice;
   $("guide").checked = !!state.guide;
   $("rema").checked = !!state.rema; $("gebco").checked = !!state.gebco; $("unc").checked = !!state.unc;
-  $("tint").checked = tinted(); $("chart").checked = !!state.chart;
+  $("tint").checked = tinted(); $("chart").checked = !!state.chart; $("radar").checked = radarOn();
 }
 
 for (const p of C.PRESETS) { const o = document.createElement("option"); o.value = p.key; o.textContent = p.label; $("preset").append(o); }
 $("preset").addEventListener("change", () => {
-  state.at = $("preset").value; state.a = state.b = ""; state.w = 0; state.side = state.curve = state.site = state.tint = ""; state.cam = null;
-  syncInputs(); writeHash(); build();
+  state.at = $("preset").value; state.a = state.b = ""; state.w = 0; state.side = state.curve = state.site = state.tint = state.radar = ""; state.cam = null;
+  syncInputs(); writeHash(); credits(); build();
 });
 for (const x of C.SITES) { const o = document.createElement("option"); o.value = x.key; o.textContent = x.label; $("site").insertBefore(o, $("site").lastElementChild); }
 $("site").addEventListener("change", () => {
@@ -681,6 +735,7 @@ $("ice").addEventListener("change", () => { state.ice = $("ice").value; writeHas
 for (const id of ["rema", "gebco", "unc"]) $(id).addEventListener("change", () => { state[id] = $(id).checked ? 1 : 0; writeHash(); if (id === "unc") drawSection(); else build(); });
 $("tint").addEventListener("change", () => { state.tint = $("tint").checked ? "1" : "0"; writeHash(); drawBlock(); });
 $("chart").addEventListener("change", async () => { state.chart = $("chart").checked ? 1 : 0; writeHash(); credits(); await wantChart(); drawBlock(); renderReadout(); });
+$("radar").addEventListener("change", async () => { state.radar = $("radar").checked ? "1" : "0"; writeHash(); credits(); await wantRadar(); drawSection(); drawBlock(); renderReadout(); });
 $("reset-view").addEventListener("click", () => { state.cam = null; setCamera(defaultCamera()); writeHash(); });
 $("csv").addEventListener("click", () => {
   if (!current) return;
@@ -706,7 +761,7 @@ function drawAll() {
 
 new ResizeObserver(() => drawSection()).observe($("section"));
 new ResizeObserver(() => drawMap()).observe($("cut-map"));
-function credits() { $("credit").textContent = ["bedmap", "rema", "gebco", ...(state.chart ? ["chart"] : [])].map((k) => C.SOURCES[k].credit).join(". ") + "."; }
+function credits() { $("credit").textContent = ["bedmap", "rema", "gebco", ...(state.chart ? ["chart"] : [])].map((k) => C.SOURCES[k].credit).concat(radarOn() ? [(C.RADAR.find((r) => r.key === preset().radar) || C.RADAR[0]).credit] : []).join(". ") + "."; }
 credits();
 syncInputs();
 resize();

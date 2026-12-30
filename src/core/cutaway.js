@@ -48,15 +48,25 @@ export const SOURCES = {
   }
 };
 
+// Radargrams that can hang in the block along the track they were flown: a
+// picture, and a JSON beside it with the track, the picture's heights and
+// the bed picks. Paths are from the page.
+export const RADAR = [
+  { key: "w54", label: "WISE-ISODYN flight W54 (2005-06)", url: "data/radar/wise-isodyn-w54.json",
+    credit: "Radargram: WISE-ISODYN flight W54, British Antarctic Survey, UK Polar Data Centre, Open Government Licence v3" }
+];
+
 // Lines worth a look, as two longitude, latitude ends, sea end first; a
 // line may also bring its own block width (km), side (1 left, -1 right, 0
-// both, with the ice taken off the right), shape (flat or earth) and tint
-// (true to colour the bared bed by its height).
+// both, with the ice taken off the right), shape (flat or earth), tint
+// (true to colour the bared bed by its height) and radar (a RADAR key, for a
+// radargram shown from the start).
 export const PRESETS = [
   { key: "amery", label: "Amery Ice Shelf to the Lambert Glacier", a: [73, -67.5], b: [68.5, -73.5] },
   { key: "totten", label: "Totten Glacier", a: [115.6, -65.9], b: [117.2, -68.6] },
   { key: "wilkes", label: "Wilkes Subglacial Basin, side to side", a: [160, -76], b: [125, -73.5], w: 1200, side: 0, curve: "earth", tint: true },
   { key: "cook", label: "Wilkes Subglacial Basin, up from Cook", a: [152.5, -68], b: [138, -79], w: 1000, side: 0, curve: "earth", tint: true },
+  { key: "w54", label: "Wilkes Subglacial Basin, along a radar flight", a: [157.378, -72.979], b: [146.489, -71.346], w: 100, side: 0, tint: true, radar: "w54" },
   { key: "thwaites", label: "Thwaites Glacier", a: [-105.6, -74.0], b: [-108.6, -76.6] },
   { key: "ross", label: "Ross Ice Shelf to the Siple Coast", a: [178, -77.6], b: [-150, -83.6] },
   { key: "pig", label: "Pine Island Glacier", a: [-101.8, -74.6], b: [-97.5, -75.6] },
@@ -139,6 +149,52 @@ export function blockOf(f, width, side = 1) {
   const c = [at(f, 0, t0), at(f, f.L, t0), at(f, f.L, t1), at(f, 0, t1)];
   const xs = c.map((p) => p[0]), ys = c.map((p) => p[1]);
   return { corners: c, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], width, side, t0, t1 };
+}
+
+// The parts of a flight track inside the block, in the line's frame: runs of
+// { s, t, u }, u being the distance along the whole track from 0 to 1 (the
+// way across its radargram). Cut exactly at the block's sides.
+export function trackRuns(f, blk, xs, ys, us) {
+  const lo = Math.min(blk.t0, blk.t1), hi = Math.max(blk.t0, blk.t1), runs = [];
+  let run = null;
+  for (let i = 1; i < xs.length; i++) {
+    const p = frameOf(f, [xs[i - 1], ys[i - 1]]), q = frameOf(f, [xs[i], ys[i]]);
+    let k0 = 0, k1 = 1;
+    for (const [v, w, a, b] of [[p.s, q.s, 0, f.L], [p.t, q.t, lo, hi]]) {
+      const d = w - v;
+      if (d === 0) { if (v < a || v > b) k1 = -1; continue; }
+      const e = (a - v) / d, g = (b - v) / d;
+      k0 = Math.max(k0, Math.min(e, g)); k1 = Math.min(k1, Math.max(e, g));
+    }
+    if (k0 >= k1) { run = null; continue; }
+    const on = (k) => ({ s: p.s + (q.s - p.s) * k, t: p.t + (q.t - p.t) * k, u: us[i - 1] + (us[i] - us[i - 1]) * k });
+    if (!run || k0 > 0) { run = [on(k0)]; runs.push(run); }
+    run.push(on(k1));
+    if (k1 < 1) run = null;
+  }
+  return runs;
+}
+
+// The run that follows the line itself: no more than tol metres off it, for
+// at least part (0 to 1) of its length. Null when there is none.
+export function runAlong(runs, L, tol = 1000, part = 0.9) {
+  let best = null;
+  for (const r of runs) {
+    let cur = [];
+    const done = () => { if (cur.length > 1 && Math.abs(cur[cur.length - 1].s - cur[0].s) >= part * L) best = cur; cur = []; };
+    for (const p of r) if (Math.abs(p.t) <= tol) cur.push(p); else done();
+    done();
+  }
+  return best;
+}
+
+// The value of ys at u, between increasing us; NaN beside a gap.
+export function alongAt(us, ys, u) {
+  let lo = 0, hi = us.length - 1;
+  if (!(u >= us[0] && u <= us[hi])) return NaN;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (us[m] <= u) lo = m; else hi = m; }
+  if (ys[lo] === null || ys[hi] === null) return NaN;
+  return ys[lo] + (ys[hi] - ys[lo]) * ((u - us[lo]) / (us[hi] - us[lo]));
 }
 
 // n + 1 points evenly from a to b, with their distance along the line.
