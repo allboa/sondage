@@ -7,7 +7,7 @@
 // site. Each sample's l is a layering (cutaway.layer: bed, top, base, ice,
 // kind). Painting the section needs a 2D canvas, so this runs in a browser.
 //
-//   drawBlock(group, cut, { ve, ice: "solid" | "glass" | "off" });
+//   drawBlock(group, cut, { ve, ice: "solid" | "glass" | "off", tint, chart });
 //   paintBands(ctx2d, rows, floor, top, X, Y);   // the section, in a chart
 
 import * as THREE from "three";
@@ -64,15 +64,27 @@ export function sectionLine(g, rows, get, X, Y, ink, width = 1.5, dash = []) {
 export function clearBlock(group) {
   for (const o of [...group.children]) {
     group.remove(o); o.geometry.dispose();
-    if (o.material.map) o.material.map.dispose();
+    if (o.material.map) o.material.map.dispose();   // the emissive map is the same one
     o.material.dispose();
   }
 }
 
+// Bared bed by its height: teal to deep blue-green below sea level, where
+// it changes to tan, brown and pale rock. Not water: the bed is unflooded.
+const TINT = [[-2000, [0.05, 0.16, 0.3]], [-1000, [0.1, 0.36, 0.48]], [-400, [0.28, 0.56, 0.56]], [0, [0.62, 0.72, 0.58]], [0, [0.7, 0.58, 0.38]], [1000, [0.5, 0.36, 0.24]], [2500, [0.86, 0.82, 0.76]]];
+export function tintColour(h) {
+  if (h <= TINT[0][0]) return TINT[0][1];
+  for (let k = 1; k < TINT.length; k++) {
+    const [h0, a] = TINT[k - 1], [h1, b] = TINT[k];
+    if (h < h1) { const u = (h - h0) / (h1 - h0); return a.map((v, i) => v + (b[i] - v) * u); }
+  }
+  return TINT[TINT.length - 1][1];
+}
+
 // the bed: where the ice was taken off as the capvis renders had it,
 // blue under the sea by depth, and brown to sand above it
-export function bedColour(l, h) {
-  if (l.wasIce) return [0.4, 0.29, 0.2];
+export function bedColour(l, h, tint = false) {
+  if (l.wasIce) return tint ? tintColour(h) : [0.4, 0.29, 0.2];
   if (h < 0) { const d = Math.max(0, Math.min(1, -h / 3000)); return [0.35 - 0.25 * d, 0.5 - 0.3 * d, 0.62 - 0.25 * d]; }
   const u = Math.max(0, Math.min(1, h / 3000));
   return [0.48 + 0.3 * u, 0.4 + 0.3 * u, 0.32 + 0.3 * u];
@@ -87,8 +99,11 @@ const GLASS = 0.35;
 
 // The block: the bed everywhere, the sea's surface over open water, the ice
 // (solid, glass or off) at its top and under floating ice, the four sides
-// painted with the section along them, and the drill site as a red rod.
-export function drawBlock(group, cut, { ve, ice = "solid" } = {}) {
+// painted with the section along them, and the drill site as a red rod. tint
+// colours bared bed by height; chart is a picture laid over the ice and the
+// sea floor, { canvas, uv(s, t) }, and not over bared bed, which it does not
+// show.
+export function drawBlock(group, cut, { ve, ice = "solid", tint = false, chart = null } = {}) {
   clearBlock(group);
   if (!cut) return;
   const posOf = placeIn(cut, ve);
@@ -96,22 +111,23 @@ export function drawBlock(group, cut, { ve, ice = "solid" } = {}) {
 
   // a surface over the block's grid: height(l) in metres or NaN, colour(l)
   // as [r, g, b] in 0..1; triangles only where all three corners have height
-  const surface = (heightOf, colourOf, material) => {
+  // (and only those want(three layers) says yes to); uvOf(s, t) for a picture
+  const surface = (heightOf, colourOf, material, { want = null, uvOf = null } = {}) => {
     const n = grid.length, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), ok = new Uint8Array(n);
     grid.forEach((g, k) => {
       const h = heightOf(g.l);
       if (h === h) { ok[k] = 1; pos.set(posOf(g.s, g.t, h), 3 * k); col.set(colourOf(g.l, h), 3 * k); }
     });
-    const idx = [];
+    const idx = [], tri = (a, b, c) => { if (ok[a] && ok[b] && ok[c] && (!want || want(grid[a].l, grid[b].l, grid[c].l))) idx.push(a, b, c); };
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
       const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1;
-      if (ok[a] && ok[b] && ok[d]) idx.push(a, b, d);
-      if (ok[a] && ok[d] && ok[c]) idx.push(a, d, c);
+      tri(a, b, d); tri(a, d, c);
     }
     if (!idx.length) return null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    if (uvOf) geo.setAttribute("uv", new THREE.BufferAttribute(Float32Array.from(grid.flatMap((g) => uvOf(g.s, g.t))), 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, material);
@@ -156,11 +172,20 @@ export function drawBlock(group, cut, { ve, ice = "solid" } = {}) {
     group.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: paint(["water", "ice"]), transparent: true, opacity: GLASS, alphaTest: 0.01, depthWrite: false, side: THREE.DoubleSide })));
   };
 
-  surface((l) => l.bed, bedColour, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-  surface((l) => (l.kind === "sea" ? 0 : NaN), () => [0.12, 0.38, 0.62], new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }));
+  // the chart has its own relief shading, so it is only lightly lit here
+  const white = () => [1, 1, 1], charted = (more = {}) => {
+    const map = new THREE.CanvasTexture(chart.canvas);
+    map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+    return new THREE.MeshLambertMaterial({ map, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.45, side: THREE.DoubleSide, ...more });
+  };
+  const open = (...ls) => ls.every((l) => l.kind === "sea");
+  surface((l) => l.bed, (l, h) => bedColour(l, h, tint), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), chart ? { want: (...ls) => !open(...ls) } : {});
+  if (chart) surface((l) => l.bed, white, charted(), { want: open, uvOf: chart.uv });
+  surface((l) => (l.kind === "sea" ? 0 : NaN), () => [0.12, 0.38, 0.62], new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: chart ? 0.12 : 0.45, side: THREE.DoubleSide, depthWrite: false }));
   if (ice !== "off") {
-    const iceMat = () => new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: glass, opacity: glass ? GLASS : 1, depthWrite: !glass });
-    surface((l) => (l.ice > 0 ? l.top : NaN), () => [0.92, 0.96, 1], iceMat());
+    const through = { transparent: glass, opacity: glass ? GLASS : 1, depthWrite: !glass };
+    const iceMat = () => new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, ...through });
+    surface((l) => (l.ice > 0 ? l.top : NaN), chart ? white : () => [0.92, 0.96, 1], chart ? charted(through) : iceMat(), chart ? { uvOf: chart.uv } : {});
     surface((l) => (l.kind === "floating" ? l.base : NaN), () => [0.62, 0.78, 0.92], iceMat());
   }
   // the cut along the line from the section itself, the others from the grid
