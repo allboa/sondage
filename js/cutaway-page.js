@@ -137,10 +137,13 @@ const radars = new Map();
 function loadRadar(r) {
   if (!radars.has(r.key)) {
     const p = (async () => {
-      const got = await fetch(r.url);
-      if (!got.ok) throw new Error(`${got.status} for ${r.url}`);
+      // beside this module, so a page that pins it elsewhere still finds it
+      const url = new URL(`../${r.url}`, import.meta.url).href;
+      const got = await fetch(url);
+      if (!got.ok) throw new Error(`${got.status} for ${url}`);
       const meta = await got.json(), img = new Image();
-      img.src = new URL(meta.image, new URL(r.url, location.href)).href;
+      img.crossOrigin = "anonymous";
+      img.src = new URL(meta.image, url).href;
       await img.decode();
       const canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
       canvas.getContext("2d").drawImage(img, 0, 0);
