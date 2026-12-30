@@ -227,4 +227,15 @@ export function drawBlock(group, cut, { ve, ice = "solid", tint = false, chart =
     rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
     group.add(rod);
   }
+
+  // stations: a white post standing on the surface
+  for (const x of cut.stations || []) {
+    const over = (top - floor) * 0.1;
+    const a = new THREE.Vector3(...posOf(x.s, x.t, x.top)), b = new THREE.Vector3(...posOf(x.s, x.t, x.top + over));
+    const len = a.distanceTo(b), r = Math.max(f.L, Math.abs(blk.t1 - blk.t0)) / 1000 * 0.002;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    post.position.copy(a).add(b).multiplyScalar(0.5);
+    post.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    group.add(post);
+  }
 }

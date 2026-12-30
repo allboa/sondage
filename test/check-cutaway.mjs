@@ -95,6 +95,7 @@ const nd = (v) => (v === -9999 ? NaN : v);
   ok(g.ice === 0 && g.top === 1240 && g.wasIce && g.water === null, `bare ${JSON.stringify(g)}`);
   ok(C.bare(C.layer(NaN, NaN, -588, NaN)).kind === "sea", "the sea stays the sea");
   ok(C.SITES.every((x) => x.ll[1] < -60) && C.PRESETS.find((x) => x.key === "dcn").site === "dcn", "sites");
+  ok(C.STATIONS.every((x) => x.ll[1] < -60) && C.PRESETS[0].key === "casey" && C.PRESETS[0].site === "dcn", "stations and the default line");
   const m = (ll) => proj4("EPSG:4326", "+proj=stere +lat_0=-90 +lat_ts=-71 +lon_0=0 +datum=WGS84", ll);
   const site = (key) => m(C.SITES.find((x) => x.key === key).ll);
   // the drilling diaries put Little Dome C 40 km from Dome C North
@@ -105,6 +106,12 @@ const nd = (v) => (v === -9999 ? NaN : v);
   for (const key of ["dcn", "domec"]) {
     const o = C.offLine(m(line.a), m(line.b), site(key));
     ok(o.d < 1000, `the line misses ${key} by ${Math.round(o.d)} m`);
+  }
+  // the default line runs from Casey through Dome C North
+  const casey = C.PRESETS.find((x) => x.key === "casey");
+  for (const p of [m(C.STATIONS.find((x) => x.key === "casey").ll), site("dcn")]) {
+    const o = C.offLine(m(casey.a), m(casey.b), p);
+    ok(o.d < 1000 && o.u > 0 && o.u < 1, `the Casey line misses a point by ${Math.round(o.d)} m`);
   }
 }
 

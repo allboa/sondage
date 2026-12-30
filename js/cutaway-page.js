@@ -25,11 +25,11 @@ const GEOTIFF_JS = "https://cdn.jsdelivr.net/npm/geotiff@3.0.5/dist-browser/geot
 // ---------------------------------------------------------------- state
 
 // w, side, curve, site and tint left empty take the preset's own (or the usual)
-const defaults = { at: "amery", a: "", b: "", w: 0, side: "", curve: "", site: "", guide: 1, ve: 0, ice: "solid", rema: 1, gebco: 1, unc: 1, tint: "", chart: 0, radar: "", cam: null };
+const defaults = { at: "casey", a: "", b: "", w: 0, side: "", curve: "", site: "", guide: 1, ve: 0, ice: "solid", rema: 1, gebco: 1, unc: 1, tint: "", chart: 0, radar: "", cam: null };
 const state = { ...defaults };
 const lonlat = (s) => { const v = String(s).split(",").map(Number); return v.length === 2 && v.every(isFinite) && v[1] < -50 && v[1] >= -90 ? s : undefined; };
 readParams(state, defaults, {
-  at: oneOf(C.PRESETS.map((p) => p.key), "amery"), a: lonlat, b: lonlat, ice: oneOf(["solid", "glass", "off"], "solid"),
+  at: oneOf(C.PRESETS.map((p) => p.key), "casey"), a: lonlat, b: lonlat, ice: oneOf(["solid", "glass", "off"], "solid"),
   side: oneOf(["1", "-1", "0"], ""), curve: oneOf(["flat", "earth"], ""), tint: oneOf(["0", "1"], ""), radar: oneOf(["0", "1"], ""),
   site: (s) => (s === "none" || C.SITES.some((x) => x.key === s) || lonlat(s) ? s : undefined)
 });
@@ -225,7 +225,16 @@ async function build() {
     let top = 0;
     for (const l of all) if (l.top === l.top && l.top > top) top = l.top;
     top = Math.ceil((top + 200) / 100) * 100;
-    current = { f, blk, rows, grid, nu, nv, floor, top, res, N, side, curve: curved(), levels: { bedmap: bedmap.bed_topography.level }, cost: null, site: null };
+    // stations inside the block, with the surface under each
+    const tlo = Math.min(blk.t0, blk.t1), thi = Math.max(blk.t0, blk.t1);
+    const stations = C.STATIONS.map((x) => {
+      const p = toXY(x.ll[0], x.ll[1]), fr = C.frameOf(f, p);
+      // inside the block, or on the line's edge of it (within 5 km)
+      if (fr.s < 0 || fr.s > f.L || fr.t < Math.min(tlo, -5000) || fr.t > Math.max(thi, 5000)) return null;
+      const z = C.sample(bedmap.surface_topography, p[0], p[1]);
+      return { ...x, p, ...fr, top: z === z ? Math.max(0, z) : 0 };
+    }).filter(Boolean);
+    current = { f, blk, rows, grid, nu, nv, floor, top, res, N, side, curve: curved(), levels: { bedmap: bedmap.bed_topography.level }, cost: null, site: null, stations };
     drawAll();
     // REMA and GEBCO along the section, after the first picture
     const lineBox = [Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.max(A[0], B[0]), Math.max(A[1], B[1])];
@@ -334,6 +343,13 @@ function drawSection() {
     g.strokeStyle = "#ff3b3b"; g.lineWidth = 2 * k;
     g.beginPath(); g.moveTo(X(st.s), Y(st.l.top === st.l.top ? st.l.top + (top - floor) * 0.08 : top)); g.lineTo(X(st.s), Y(st.l.bed === st.l.bed ? st.l.bed : floor)); g.stroke();
     g.fillStyle = "#ff8080"; g.textAlign = "center"; g.fillText(st.short, X(st.s), m.t + 10 * k);
+  }
+  // stations near the line: a white tick down to the surface, and a name
+  g.strokeStyle = "#fff"; g.fillStyle = "#fff"; g.lineWidth = 1.5 * k; g.textAlign = "center";
+  for (const x of current.stations || []) {
+    if (Math.abs(x.t) > Math.max(20000, 0.03 * f.L)) continue;
+    g.beginPath(); g.moveTo(X(x.s), m.t + 26 * k); g.lineTo(X(x.s), Y(x.top)); g.stroke();
+    g.fillText(x.label, X(x.s), m.t + 22 * k);
   }
   // the vertical exaggeration as drawn
   const ve = ((f.L / (W - m.l - m.r)) / ((top - floor) / (H - m.t - m.b)));
@@ -488,6 +504,13 @@ function drawMap() {
     const [x, y] = P(sp);
     g.fillStyle = "#ff3b3b"; g.strokeStyle = "#fff"; g.lineWidth = k;
     g.beginPath(); g.arc(x, y, 3.5 * k, 0, 7); g.fill(); g.stroke();
+  }
+  // stations: a white square and a name
+  for (const x of C.STATIONS) {
+    const [sx, sy] = P(toXY(x.ll[0], x.ll[1]));
+    g.fillStyle = "#fff"; g.strokeStyle = "rgba(5,7,13,0.9)"; g.lineWidth = k;
+    g.fillRect(sx - 3 * k, sy - 3 * k, 6 * k, 6 * k); g.strokeRect(sx - 3 * k, sy - 3 * k, 6 * k, 6 * k);
+    g.textAlign = "center"; g.fillText(x.label, sx, sy + 16 * k); g.textAlign = "left";
   }
   // a scale bar, bottom left (true at 71S; the map is polar stereographic)
   const bar = C.scaleBar(2 * view.half), bw = (bar / (2 * view.half)) * W, bx = 8 * k, by = H - 10 * k;
