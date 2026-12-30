@@ -166,8 +166,9 @@ async function wantRadar() {
   try {
     const got = await Promise.all(C.radarOf(preset()).map(async (r) => {
       const meta = await radarTrack(r.url), runs = C.trackRuns(cut.f, cut.blk, meta.x, meta.y, meta.u);
-      if (!runs.length) return null;
-      const line = C.runAlong(runs, cut.f.L);
+      // whether it follows the line is asked of both sides, whichever the block shows
+      const line = C.followed(cut.f, meta.x, meta.y, meta.u);
+      if (!runs.length && !line) return null;
       // along the line, only that stretch: a turn or a leg back would hang in front of it
       return { id: meta.id, store: r.store, canvas: await radarPicture(meta, r.url), meta, line, runs: line ? [line] : runs, along: !!line, top: meta.top, bottom: meta.bottom };
     }));
@@ -338,9 +339,10 @@ async function readSectionDetail() {
     setStatus("Reading the radargram...");
     const { openRadargram } = await import("../src/read/radargram.js");
     const [R, g] = await Promise.all([openRadargram(new URL(rad.store, location.href).href), loadGeoid()]);
-    // pixel edges as traces of the flight, whichever way it was flown
-    const us = cut.rows.map((r) => r.radarU), ss = cut.rows.map((r) => r.s), len = R.distance[R.distance.length - 1];
-    const at = (x) => { const u = C.alongAt(ss, us, v.s0 + (x / w) * (v.s1 - v.s0)); return u === u ? RG.indexOf(R.distance, u * len) : NaN; };
+    // pixel edges as traces of the flight, whichever way it was flown; the
+    // small picture can be one leg of it, from start
+    const us = cut.rows.map((r) => r.radarU), ss = cut.rows.map((r) => r.s), { start, length } = rad.meta;
+    const at = (x) => { const u = C.alongAt(ss, us, v.s0 + (x / w) * (v.s1 - v.s0)); return u === u ? RG.indexOf(R.distance, start + u * length) : NaN; };
     const edge = Array.from({ length: w + 1 }, (_, x) => at(x)), in_ = edge.filter((t) => t === t);
     if (!in_.length) { setStatus(""); return; }
     const t0 = Math.floor(in_.reduce((a, b) => Math.min(a, b))), t1 = Math.ceil(in_.reduce((a, b) => Math.max(a, b)));

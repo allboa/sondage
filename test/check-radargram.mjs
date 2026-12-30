@@ -1,6 +1,6 @@
 // Drawing a radargram as a section (src/core/radargram.js), and reading one
 // from a Zarr store over http when a local copy of one is there.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import * as R from "../src/core/radargram.js";
 
 let fails = 0;
@@ -57,6 +57,15 @@ if (existsSync(local)) {
     ok(hit > 0.8 * n, `x${l.factor}: the bed echo at its pick (${hit} of ${n})`);
   }
   const c = await g.levels[0].window(8000, 8002, 0, 1400); near(c(8000, 0), 52.86, 1e-6, "a known cell"); ok(Number.isNaN(c(9999, 0)), "nothing off the window");
+  // each flight's small picture starts and ends where its JSON says
+  for (const id of ["W54", "W17", "W26", "W19"]) {
+    const at = `data/radar/wise-isodyn.zarr/${id}`;
+    if (!existsSync(new URL(`../${at}/zarr.json`, import.meta.url))) continue;
+    const q = await openRadargram(`http://127.0.0.1:${s.address().port}/${at}`), j = JSON.parse(readFileSync(new URL(`../data/radar/wise-isodyn-${id.toLowerCase()}.json`, import.meta.url)));
+    let worst = 0;
+    j.u.forEach((u, n) => { const i = Math.round(R.indexOf(q.distance, j.start + u * j.length)); worst = Math.max(worst, Math.hypot(q.x[i] - j.x[n], q.y[i] - j.y[n])); });
+    ok(worst < 30, `${id}: the picture's track on the flight's, worst ${worst.toFixed(0)} m`);
+  }
   s.close();
 } else console.log("radargram: no local store, reading not checked");
 
