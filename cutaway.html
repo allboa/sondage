@@ -10,6 +10,8 @@
 <script type="importmap">
 {
   "imports": {
+    "icechunk-js": "https://cdn.jsdelivr.net/npm/icechunk-js@0.6.0/+esm",
+    "zarrita": "https://cdn.jsdelivr.net/npm/zarrita@0.7.5/+esm",
     "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
     "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
   }
@@ -92,6 +94,7 @@
       <div class="buttons">
         <button id="csv" type="button" class="small">Download the section (CSV)</button>
         <button id="reset-view" type="button" class="small">Reset view</button>
+        <button id="section-all" type="button" class="small" disabled>Whole section</button>
       </div>
       <p id="status" class="status" role="status"></p>
     </section>
@@ -134,6 +137,9 @@
           from it (dashed magenta) and Bedmap3's bed together. Depth is from travel time at 168 m per microsecond with
           10 m for firn, and the usual fading with depth is taken off, so shades compare along a depth and not
           down it. Bedmap3 was made using these picks, so their agreement is not an independent check.</p>
+        <p>The section zooms (wheel) and pans (drag); a double click, or the button, shows it whole again. Where
+          the whole radargram is at hand (the four WISE-ISODYN flights), zooming in reads just the part in view from it, down to
+          every trace (about 26 m apart) and every sample (4 m of ice), in place of the small picture.</p>
         <p>The map zooms (wheel, pinch or the buttons) and pans (drag) down to a few kilometres across. Zoomed
           in, it reads Bedmap3's surface, bed and mask again over the view at a finer level, down to the full
           500 m, so an end can be put on a particular glacier, ridge or ice rise; the readout under the map is the

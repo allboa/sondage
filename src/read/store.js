@@ -85,7 +85,9 @@ export async function openStore(raw) {
       return { path: p, shape: md[k].shape, dims: za._ARRAY_DIMENSIONS || null };
     });
   };
-  return { kind: zj ? "zarr3" : "zarr2", url, group: "", store: fs, getJson, arrays, open: (p) => zarr.open(zarr.root(fs).resolve(p), { kind: "array" }) };
+  // the version is known, so the other one is not looked for
+  const openAs = zj ? zarr.open.v3 : zarr.open;
+  return { kind: zj ? "zarr3" : "zarr2", url, group: "", store: fs, getJson, arrays, open: (p) => openAs(zarr.root(fs).resolve(p), { kind: "array" }) };
 }
 
 // A local Zarr store: the files of a folder the viewer picked (an
