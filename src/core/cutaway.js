@@ -52,7 +52,9 @@ export const SOURCES = {
 // picture, and a JSON beside it with the track, the picture's heights and
 // the bed picks. Paths are from the page.
 export const RADAR = ["W54", "W17", "W26", "W19"].map((id) => ({
-  key: id.toLowerCase(), label: `WISE-ISODYN flight ${id} (2005-06)`, url: `data/radar/wise-isodyn-${id.toLowerCase()}.json`
+  key: id.toLowerCase(), label: `WISE-ISODYN flight ${id} (2005-06)`, url: `data/radar/wise-isodyn-${id.toLowerCase()}.json`,
+  // the whole radargram as Zarr, for zooming into the section (made by radar-lines; a draft address)
+  store: `https://data.source.coop/ausantarctic/ausantarctic-scratch/radar/wise-isodyn.zarr/${id}`
 }));
 export const RADAR_CREDIT = "Radargrams: WISE-ISODYN (2005-06), British Antarctic Survey, UK Polar Data Centre, Open Government Licence v3";
 // The radargrams a line asks for, or all of them where it names none.
@@ -199,6 +201,9 @@ export function runAlong(runs, L, tol = 1000, part = 0.9) {
   }
   return best;
 }
+// The stretch of a track that follows the line, or null. A track wanders
+// from side to side of the line, so this takes no notice of a block's side.
+export const followed = (f, xs, ys, us, tol = 1000) => runAlong(trackRuns(f, { t0: -2 * tol, t1: 2 * tol }, xs, ys, us), f.L, tol);
 
 // The value of ys at u, between increasing us; NaN beside a gap.
 export function alongAt(us, ys, u) {

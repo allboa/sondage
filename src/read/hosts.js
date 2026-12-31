@@ -52,11 +52,12 @@ export async function countedFetch(req, init) {
   const url = typeof req === "string" ? req : req.url;
   const via = relayed(url);
   if (via !== url) req = typeof req === "string" ? via : new Request(via, req);
-  const t0 = Date.now();
+  // a HEAD states the size of the file, but none of it is sent
+  const head = ((init && init.method) || (typeof req === "string" ? "GET" : req.method)) === "HEAD", t0 = Date.now();
   try {
     const r = await globalThis.fetch(req, init);
     if (!r.ok && r.status !== 206 && r.status !== 404) note(url, { ok: false, error: `HTTP ${r.status}` });
-    else note(url, { ok: true, bytes: +(r.headers.get("content-length") || 0), ms: Date.now() - t0 });
+    else note(url, { ok: true, bytes: head ? 0 : +(r.headers.get("content-length") || 0), ms: Date.now() - t0 });
     if (onFetch) onFetch();
     return r;
   } catch (e) {
