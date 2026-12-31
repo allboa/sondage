@@ -135,6 +135,9 @@ async function wantChart() {
   if (cut === current) setStatus(cut.chartErr ? `The IBCSO chart did not load (${cut.chartErr})` : "");
 }
 
+// The radargrams' files lie beside this module, so a page that loads it from
+// elsewhere still finds them.
+const beside = (url) => new URL(url, new URL("../", import.meta.url)).href;
 // The radargrams, each track and picture read once, and hung in the cut they
 // are wanted for; a picture is read only where its track crosses the block.
 const radarReads = new Map();
@@ -146,13 +149,14 @@ function once(url, read) {
   }
   return radarReads.get(url);
 }
-const radarTrack = (url) => once(new URL(url, location.href).href, async (u) => {
+const radarTrack = (url) => once(beside(url), async (u) => {
   const got = await fetch(u);
   if (!got.ok) throw new Error(`${got.status} for ${u}`);
   return got.json();
 });
-const radarPicture = (meta, url) => once(new URL(meta.image, new URL(url, location.href)).href, async (u) => {
+const radarPicture = (meta, url) => once(new URL(meta.image, beside(url)).href, async (u) => {
   const img = new Image();
+  img.crossOrigin = "anonymous"; // so the canvas can be read back
   img.src = u;
   await img.decode();
   const canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
@@ -252,7 +256,7 @@ async function build() {
     }).filter(Boolean);
     // a zoom belongs to the line it was made on
     const lineKey = ends().a.concat(ends().b).join();
-    if (secLine && secLine !== lineKey && state.sec) { state.sec = ""; $("section-all").disabled = true; writeHash(); }
+    if (secLine && secLine !== lineKey && state.sec) { state.sec = ""; allButton(); writeHash(); }
     secLine = lineKey;
     current = { f, blk, rows, grid, nu, nv, floor, top, res, N, side, curve: curved(), levels: { bedmap: bedmap.bed_topography.level }, cost: null, site: null, stations };
     drawAll();
@@ -308,6 +312,8 @@ let hoverS = null, secLine = "";
 // wheel and the drag have left (kept in state.sec).
 const wholeView = () => ({ s0: 0, s1: current.f.L, z0: current.floor, z1: current.top });
 const zoomed = () => !!state.sec;
+// the button that shows it whole; a page pinning this module may not have it
+const allButton = () => { const b = $("section-all"); if (b) b.disabled = !state.sec; };
 function viewNow() {
   if (!state.sec) return wholeView();
   const [a, b, c, d] = state.sec.split(",").map(Number);
@@ -316,7 +322,7 @@ function viewNow() {
 function setSectionView(v) {
   const w = wholeView(), all = v.s1 - v.s0 > 0.999 * w.s1 && v.z1 - v.z0 > 0.999 * (w.z1 - w.z0);
   state.sec = all ? "" : [(v.s0 / 1000).toFixed(3), (v.s1 / 1000).toFixed(3), v.z0.toFixed(1), v.z1.toFixed(1)].join(",");
-  $("section-all").disabled = all;
+  allButton();
   writeHash(); drawSection(); wantSectionDetail();
 }
 // a point of the canvas (CSS pixels) as distance and height
@@ -338,7 +344,7 @@ async function readSectionDetail() {
   try {
     setStatus("Reading the radargram...");
     const { openRadargram } = await import("../src/read/radargram.js");
-    const [R, g] = await Promise.all([openRadargram(new URL(rad.store, location.href).href), loadGeoid()]);
+    const [R, g] = await Promise.all([openRadargram(beside(rad.store)), loadGeoid()]);
     // pixel edges as traces of the flight, whichever way it was flown; the
     // small picture can be one leg of it, from start
     const us = cut.rows.map((r) => r.radarU), ss = cut.rows.map((r) => r.s), { start, length } = rad.meta;
@@ -502,7 +508,7 @@ $("section").addEventListener("pointerdown", (e) => {
 });
 const wholeSection = () => { if (current) setSectionView(wholeView()); };
 $("section").addEventListener("dblclick", wholeSection);
-$("section-all").addEventListener("click", wholeSection);
+if ($("section-all")) $("section-all").addEventListener("click", wholeSection);
 $("section").addEventListener("mouseleave", () => { hoverS = null; drawSection(); drawMap(); placePin(); });
 
 // ---------------------------------------------------------------- the map
@@ -843,7 +849,7 @@ function syncInputs() {
   $("ice").value = state.ice;
   $("guide").checked = !!state.guide;
   $("rema").checked = !!state.rema; $("gebco").checked = !!state.gebco; $("unc").checked = !!state.unc;
-  $("section-all").disabled = !state.sec; $("tint").checked = tinted(); $("chart").checked = !!state.chart; $("radar").checked = radarOn();
+  allButton(); $("tint").checked = tinted(); $("chart").checked = !!state.chart; $("radar").checked = radarOn();
 }
 
 for (const p of C.PRESETS) { const o = document.createElement("option"); o.value = p.key; o.textContent = p.label; $("preset").append(o); }
