@@ -210,5 +210,17 @@ ok(C.PRESETS.every((p) => p.a[1] < -50 && p.b[1] < -50), "presets in the south")
   ok(C.followed(f, xs, ys.map((y) => y + 1500), us) === null, "not followed from 1500 m off");
 }
 
+// compass directions on the polar map: north is away from the pole
+{
+  ok(["N", "E", "S", "W"].every((w, i) => C.compassPoint(C.bearingAt([0, 2e6], [[0, 1], [1, 0], [0, -1], [-1, 0]][i])) === w), "compass at 0 east");
+  ok(C.compassPoint(C.bearingAt([2e6, 0], [0, -1])) === "E", "east at 90 east is down the map");
+  ok(C.compassPoint(C.bearingAt([0, 0], [1, 0])) === "", "no compass at the pole");
+  // W54 by its own longitudes and latitudes, on a sphere: B lies WNW of A
+  const xy = ([lon, lat]) => { const r = 2 * 6371000 * Math.tan(((90 + lat) * Math.PI) / 360), l = (lon * Math.PI) / 180; return [r * Math.sin(l), r * Math.cos(l)]; };
+  const p = C.PRESETS.find((x) => x.key === "w54"), w = C.lineCompass(C.lineFrame(xy(p.a), xy(p.b)));
+  ok(w.a === "ESE" && w.b === "WNW", `W54 ends ${JSON.stringify(w)}`);
+  ok(C.lineCompass(C.lineFrame([-2e6, 1e5], [2e6, 1e5])) === null, "no one direction past the pole");
+}
+
 console.log(fails ? `${fails} failed` : "cutaway: all checks pass");
 process.exit(fails ? 1 : 0);

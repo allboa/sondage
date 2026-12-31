@@ -155,6 +155,29 @@ export function lineFrame(a, b) {
 // from a, t metres off it (positive to the left).
 export const at = (f, s, t) => [f.a[0] + f.ux * s + f.nx * t, f.a[1] + f.uy * s + f.ny * t];
 
+// The compass bearing (degrees clockwise from north) of a direction d on the
+// map at the point p, in a south polar stereographic with 0 up, as Bedmap3's:
+// north is straight out from the pole. NaN at the pole.
+export function bearingAt(p, d) {
+  const r = Math.hypot(p[0], p[1]), l = Math.hypot(d[0], d[1]);
+  if (!(r > 1) || !(l > 0)) return NaN;
+  const north = d[0] * p[0] + d[1] * p[1], east = d[0] * p[1] - d[1] * p[0];
+  return ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360;
+}
+
+const POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+export const compassPoint = (deg) => (Number.isFinite(deg) ? POINTS[Math.round(deg / 22.5) % 16] : "");
+
+// Which way a line's ends lie, from its middle: compass points for a and b.
+// Null for a line on which the compass turns by more than 60 degrees (one
+// passing near the pole), where one direction would not hold along it.
+export function lineCompass(f) {
+  const d = [f.ux, f.uy], q = bearingAt(f.a, d), r = bearingAt(f.b, d);
+  if (!(Math.abs(((r - q + 540) % 360) - 180) <= 60)) return null;
+  const mid = bearingAt(at(f, f.L / 2, 0), d);
+  return { a: compassPoint((mid + 180) % 360), b: compassPoint(mid) };
+}
+
 // The block: the line, and width metres to one side of it (side 1 is the
 // left of a to b, -1 the right, 0 both sides). Corners in order, the
 // bounding box [xmin, ymin, xmax, ymax], and t0, t1, its span off the line.

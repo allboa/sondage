@@ -461,9 +461,11 @@ function drawSection() {
   }
   // the vertical exaggeration as drawn
   const ve = (((s1 - s0) / (W - m.l - m.r)) / ((top - floor) / (H - m.t - m.b)));
+  // and which way each end lies
+  const way = C.lineCompass(f);
   g.textAlign = "left"; g.fillStyle = INK.text;
-  g.fillText(`${zoomed() ? "" : "A  "}(vertical x ${ve.toFixed(ve < 3 ? 1 : 0)})`, m.l + 4 * k, m.t - 5 * k);
-  g.textAlign = "right"; if (!zoomed()) g.fillText("B", W - m.r, m.t - 5 * k);
+  g.fillText(`${zoomed() ? "" : "A  "}${way ? `< ${way.a}   ` : ""}(vertical x ${ve.toFixed(ve < 3 ? 1 : 0)})`, m.l + 4 * k, m.t - 5 * k);
+  g.textAlign = "right"; g.fillText([way ? `${way.b} >` : "", zoomed() ? "" : "B"].filter(Boolean).join("  "), W - m.r, m.t - 5 * k);
   // the hovered sample
   if (hoverS !== null) {
     const i = Math.round((hoverS / f.L) * (rows.length - 1)), r = rows[i], l = r.l;
@@ -793,6 +795,38 @@ function placePin() {
   pin.visible = true;
 }
 
+// Which way the window looks, and which way the line's two ends lie: made
+// here, so a page that loads this script needs nothing added to it.
+const tag = (css) => {
+  const d = document.createElement("div");
+  d.style.cssText = "position:absolute;padding:1px 7px;border-radius:9px;background:rgba(5,7,13,0.72);color:#fff;font:12px system-ui,sans-serif;white-space:nowrap;pointer-events:none;" + css;
+  d.hidden = true; $("three").append(d);
+  return d;
+};
+const looking = tag("left:50%;bottom:8px;transform:translateX(-50%)"), endTags = [tag("left:0;top:0"), tag("left:0;top:0")];
+looking.id = "looking";
+const say = (d, s) => { if (d.textContent !== s) d.textContent = s; };
+
+function placeTags() {
+  const way = current && C.lineCompass(current.f);
+  looking.hidden = !way;
+  if (!current) { for (const d of endTags) d.hidden = true; return; }
+  const { f, blk } = current, v = camera.getWorldDirection(new THREE.Vector3());
+  if (way) {
+    // along the line is x, and off it to the left is -z
+    const d = [f.ux * v.x - f.nx * v.z, f.uy * v.x - f.ny * v.z];
+    say(looking, `looking ${C.compassPoint(C.bearingAt(C.at(f, f.L / 2, (blk.t0 + blk.t1) / 2), d))}`);
+  }
+  const w = $("three").clientWidth, h = $("three").clientHeight;
+  endTags.forEach((d, i) => {
+    const q = new THREE.Vector3(...posOf(i ? f.L : 0, 0, current.top)).project(camera);
+    d.hidden = !(q.z < 1 && Math.abs(q.x) <= 1 && Math.abs(q.y) <= 1);
+    if (d.hidden) return;
+    say(d, ["A", "B"][i] + (way ? `  ${i ? way.b : way.a}` : ""));
+    d.style.transform = `translate(${((q.x + 1) / 2) * w}px, ${((1 - q.y) / 2) * h}px) translate(-50%, -130%)`;
+  });
+}
+
 // ---------------------------------------------------------------- panel
 
 function setStatus(s) { $("status").textContent = s; }
@@ -918,7 +952,7 @@ function credits() { $("credit").textContent = ["bedmap", "rema", "gebco", ...(s
 credits();
 syncInputs();
 resize();
-function frame() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(frame); }
+function frame() { controls.update(); placeTags(); renderer.render(scene, camera); requestAnimationFrame(frame); }
 requestAnimationFrame(frame);
 shareLinks("sondage: Cutaway");
 loadOverview().catch((e) => setStatus(`The overview map did not load (${e.message || e})`));
